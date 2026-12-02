@@ -6,9 +6,9 @@ from playwright.sync_api import sync_playwright
 from fastapi.testclient import TestClient
 from server.app import app
 ROOT=Path(__file__).resolve().parents[1]
-html=re.sub(r'<script[^>]*>.*?</script>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text()),flags=re.S)
-css=(ROOT/'web/styles.css').read_text()+'\n'+(ROOT/'web/studio.css').read_text()
-js=(ROOT/'web/app.js').read_text()
+html=re.sub(r'<script[^>]*>.*?</script>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
+css=(ROOT/'web/styles.css').read_text(encoding='utf-8')+'\n'+(ROOT/'web/studio.css').read_text(encoding='utf-8')
+js=(ROOT/'web/app.js').read_text(encoding='utf-8')
 folder=ROOT/'preview';folder.mkdir(exist_ok=True)
 with TestClient(app) as c:
     data=c.get('/api/workspace').json();geo=c.get('/api/geography/jatinangor').json()

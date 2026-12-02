@@ -36,5 +36,5 @@ if __name__=='__main__':
     geo={'type':'FeatureCollection','metadata':{'boundary_kind':'generalized visual administrative boundary','fitness':'not legal boundary, not survey grade','source':'HDX-BPS 2020','source_url':'https://github.com/JfrAziz/indonesia-district','source_date':'2019-12-20','original_outer_vertices':1057,'display_outer_vertices':391,'aggregation':'dissolve of 12 village geometries'},'features':[{'type':'Feature','properties':{'code':'32.11.15','name':'KECAMATAN JATINANGOR','parent_name':'KABUPATEN SUMEDANG','source':'HDX-BPS-2020','source_date':'2019-12-20','valid_on':'2020-04-01','geometry_kind':'Dissolved perimeter of twelve village MultiPolygons','render_simplification_tolerance_degrees':0.00007,'usage':'Research cartographic context only; not a certified legal boundary'},'geometry':{'type':'Polygon','coordinates':[ring]}}]}
     path=Path(__file__).resolve().parents[1]/'web/data/jatinangor.geojson'
     path.parent.mkdir(parents=True,exist_ok=True)
-    path.write_text(json.dumps(geo,ensure_ascii=False,separators=(',',':'))+'\n')
+    path.write_text(json.dumps(geo,ensure_ascii=False,separators=(',',':'))+'\n',encoding='utf-8')
     print('wrote',path,'bytes',path.stat().st_size)

@@ -8,14 +8,14 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
-HTML=re.sub(r'<script[^>]*>.*?</script>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text()),flags=re.S)
-CSS=(ROOT/'web/styles.css').read_text()+'\n'+(ROOT/'web/studio.css').read_text()
-JS=(ROOT/'web/app.js').read_text()
-GEO=json.loads((ROOT/'web/data/jatinangor.geojson').read_text())
+HTML=re.sub(r'<script[^>]*>.*?</script>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
+CSS=(ROOT/'web/styles.css').read_text(encoding='utf-8')+'\n'+(ROOT/'web/studio.css').read_text(encoding='utf-8')
+JS=(ROOT/'web/app.js').read_text(encoding='utf-8')
+GEO=json.loads((ROOT/'web/data/jatinangor.geojson').read_text(encoding='utf-8'))
 
 
 def test_user_facing_copy_has_no_duplicate_brand_headers_or_false_institutional_credit():
-    index=(ROOT/'web/index.html').read_text()
+    index=(ROOT/'web/index.html').read_text(encoding='utf-8')
     assert 'Universitas Padjadjaran' not in index
     assert 'Studi Jatinangor <span' not in index
     assert '<footer>' not in index

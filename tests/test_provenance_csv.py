@@ -39,7 +39,7 @@ def test_demo_csv_is_reproducible_and_downloadable(client):
     assert len({(r['candidate_id'],r['criterion_code']) for r in rows})==56
     assert all(r['origin']=='synthetic' and 'seed=202611' in r['source'] for r in rows)
     assert res.text==make(202611)
-    fixture=(ROOT/'examples/synthetic_demo_seed_202611.csv').read_text()
+    fixture=(ROOT/'examples/synthetic_demo_seed_202611.csv').read_text(encoding='utf-8')
     assert fixture==res.text
     assert make(202611)!=make(202612)
 

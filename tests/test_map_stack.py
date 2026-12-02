@@ -13,21 +13,21 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = re.sub(r'<script[^>]*>.*?</script>', '', re.sub(r'<link[^>]+rel="stylesheet"[^>]*>', '', (ROOT / 'web/index.html').read_text()), flags=re.S)
-CSS = (ROOT / 'web/styles.css').read_text() + (ROOT / 'web/studio.css').read_text()
-JS = (ROOT / 'web/app.js').read_text()
-GEOMETRY = json.loads((ROOT / 'web/data/jatinangor.geojson').read_text())
+HTML = re.sub(r'<script[^>]*>.*?</script>', '', re.sub(r'<link[^>]+rel="stylesheet"[^>]*>', '', (ROOT / 'web/index.html').read_text(encoding='utf-8')), flags=re.S)
+CSS = (ROOT / 'web/styles.css').read_text(encoding='utf-8') + (ROOT / 'web/studio.css').read_text(encoding='utf-8')
+JS = (ROOT / 'web/app.js').read_text(encoding='utf-8')
+GEOMETRY = json.loads((ROOT / 'web/data/jatinangor.geojson').read_text(encoding='utf-8'))
 
 
 def test_no_keyless_carto_dependency():
-    text = (ROOT / 'web/app.js').read_text()
+    text = (ROOT / 'web/app.js').read_text(encoding='utf-8')
     assert 'basemaps.cartocdn.com' not in text
     assert 'carto.com/attribution/' not in text
     assert 'https://tiles.openfreemap.org/styles/positron' in text
     assert 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' in text
     assert 'API KEY REQUIRED' not in text
-    assert 'maplibre-gl-leaflet' in (ROOT / 'web/index.html').read_text()
-    assert not any('workspace.css' in line for line in (ROOT / 'web/index.html').read_text().splitlines())
+    assert 'maplibre-gl-leaflet' in (ROOT / 'web/index.html').read_text(encoding='utf-8')
+    assert not any('workspace.css' in line for line in (ROOT / 'web/index.html').read_text(encoding='utf-8').splitlines())
 
 
 def test_basemap_controls_and_unverified_locations(client):

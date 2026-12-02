@@ -3,9 +3,9 @@ import os,re,shutil
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
-HTML=re.sub(r'<script[^>]*>.*?</script>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text()),flags=re.S)
-CSS=(ROOT/'web/styles.css').read_text()+'\n'+(ROOT/'web/studio.css').read_text()
-JS=(ROOT/'web/app.js').read_text()
+HTML=re.sub(r'<script[^>]*>.*?</script>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
+CSS=(ROOT/'web/styles.css').read_text(encoding='utf-8')+'\n'+(ROOT/'web/studio.css').read_text(encoding='utf-8')
+JS=(ROOT/'web/app.js').read_text(encoding='utf-8')
 
 
 def test_four_reference_pins_are_distinct_from_verified_crossings(client):
