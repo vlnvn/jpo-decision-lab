@@ -15,7 +15,8 @@ def rank(client):
 
 def test_empty_blocks_ranking(client):
     data=client.get('/api/workspace').json()
-    assert data['readiness']=={'measured':0,'expected':56,'complete':False,'experts':0,'mode':'empty','coordinates_verified':0,'identities_verified':0}
+    assert data['readiness']=={'measured':0,'expected':56,'complete':False,'experts':0,'mode':'empty','coordinates_verified':0,'identities_verified':0,
+                                'identities_required':False,'judgments_complete':False,'has_baseline':False}
     assert client.post('/api/rankings',json={}).status_code==422
 
 def test_demo_reproducible_and_distinct(client):
@@ -137,6 +138,87 @@ def test_admin_geography_is_reproducible_and_not_a_candidate_site(client):
     assert body['metadata']['boundary_kind']=='generalized visual administrative boundary'
     assert 'not legal' in body['metadata']['fitness']
     assert not any(c['coordinate_verified'] for c in client.get('/api/workspace').json()['candidates'])
+
+def test_validation_errors_are_readable_indonesian(client):
+    r=client.put('/api/measurements',json={'candidate_id':'A1','code':'C1.1','value':-1,'source':'abcd','period':'abc'})
+    assert r.status_code==422 and isinstance(r.json()['detail'],str)
+    assert r.json()['detail'].startswith('Nilai: minimal 0')
+    demo(client);rank(client)
+    r=client.post('/api/observations',json={'candidate_id':'A1','pedestrians_hour':10,'peak_15min':50,'vehicles_hour':1,'source':'abcd','period':'abc'})
+    assert r.status_code==422 and 'Puncak 15 menit' in r.json()['detail']
+    r=client.post('/api/observations',json={'candidate_id':'A1','pedestrians_hour':10.5,'peak_15min':5,'vehicles_hour':1,'source':'abcd','period':'abc'})
+    assert r.status_code==422 and 'bilangan bulat' in r.json()['detail']
+
+def test_incomplete_data_message_is_actionable(client):
+    r=client.post('/api/rankings',json={})
+    assert r.status_code==422 and 'Belum ada data' in r.json()['detail']
+    client.put('/api/measurements',json={'candidate_id':'A1','code':'C1.1','value':1,'source':'Survei tim','period':'2026-11','checked':True})
+    detail=client.post('/api/rankings',json={}).json()['detail']
+    assert '55 dari 56' in detail and 'A1/C1.2' in detail
+
+def _field_workspace(client,overrides=None):
+    data=demo(client);client.post('/api/workspace/clear',json={'confirm':'CLEAR_ALL_RESEARCH_DATA'})
+    for r in data['measurements']:
+        value=(overrides or {}).get((r['candidate_id'],r['code']),r['value'])
+        client.put('/api/measurements',json={'candidate_id':r['candidate_id'],'code':r['code'],'value':value,'source':'Fixture uji','period':'Periode uji','checked':True})
+    for c in data['candidates']:
+        client.put('/api/candidates/'+c['id'],json={'label':c['label'],'identity_verified':True})
+    return [{'level':j['level'],'i':j['pair_i'],'j':j['pair_j'],'intensity':j['intensity']} for j in data['judgments']]
+
+def test_expert_can_be_removed_and_judgments_cleared(client):
+    pairs_=_field_workspace(client)
+    good=client.post('/api/experts',json={'name':'Ahli lalu lintas'}).json()['experts'][0]['id']
+    typo=client.post('/api/experts',json={'name':'Ahli salah ketik'}).json()['experts'][1]['id']
+    assert client.post('/api/experts',json={'name':'ahli lalu lintas'}).status_code==409
+    st=client.put('/api/judgments',json={'expert_id':good,'pairs':pairs_}).json()
+    status={s['expert_id']:s for s in st['judgment_status']}
+    assert status[good]['complete'] and status[good]['consistent'] and not status[typo]['complete']
+    blocked=client.post('/api/rankings',json={})
+    assert blocked.status_code==422 and 'Ahli salah ketik' in blocked.json()['detail']
+    removed=client.delete(f'/api/experts/{typo}')
+    assert removed.status_code==200 and [e['id'] for e in removed.json()['experts']]==[good]
+    assert removed.json()['readiness']['judgments_complete']
+    rank(client)
+    cleared=client.put('/api/judgments',json={'expert_id':good,'pairs':[{'level':'main','i':0,'j':1,'intensity':None}]}).json()
+    main=next(l for l in cleared['judgment_status'][0]['levels'] if l['level']=='main')
+    assert main['filled']==9 and not main['complete']
+    assert client.delete('/api/experts/9999').status_code==404
+
+def test_synthetic_panel_cannot_be_deleted_individually(client):
+    data=demo(client)
+    assert client.delete(f"/api/experts/{data['experts'][0]['id']}").status_code==409
+
+def test_multiple_observations_before_rerun_and_rank_comparison(client):
+    demo(client);first=rank(client)['runs'][0]['result']
+    assert first['comparison_with_previous'] is None
+    ids=[]
+    for cid,ped in (('A1',540),('A4',530)):
+        r=client.post('/api/observations',json={'candidate_id':cid,'pedestrians_hour':ped,'peak_15min':140,'vehicles_hour':1850,'source':'Skenario uji','period':'Sesi validasi 1'})
+        assert r.status_code==200,r.text;ids.append(r.json()['observations'][0]['id'])
+    for i in ids:assert client.post(f'/api/observations/{i}/apply',json={}).status_code==200
+    third=client.post('/api/observations',json={'candidate_id':'A2','pedestrians_hour':10,'peak_15min':5,'vehicles_hour':100,'source':'Skenario uji','period':'Sesi validasi 1'})
+    assert third.status_code==200
+    cmp_=rank(client)['runs'][0]['result']['comparison_with_previous']
+    assert cmp_ is not None and len(cmp_['rows'])==4 and -1<=cmp_['spearman']<=1
+    for row in cmp_['rows']:
+        assert row['rank_change']==row['previous_rank']-row['rank']
+    assert isinstance(cmp_['stable'],bool)
+
+def test_result_contains_robustness_sections(client):
+    demo(client)
+    result=rank(client)['runs'][0]['result']
+    assert {x['removed_id'] for x in result['leave_one_out']}=={'A1','A2','A3','A4'}
+    assert all(len(s['order_ids'])==4 for s in result['sensitivity'])
+    assert len(result['decision_matrix']['values'])==4 and len(result['decision_matrix']['values'][0])==14
+    assert len(result['weights']['group_weights'])==5 and result['feasibility_flags']==[]
+
+def test_feasibility_flag_marks_but_does_not_exclude(client):
+    pairs_=_field_workspace(client,{('A3','C4.1'):0})
+    e=client.post('/api/experts',json={'name':'Ahli uji kelayakan'}).json()['experts'][0]['id']
+    client.put('/api/judgments',json={'expert_id':e,'pairs':pairs_})
+    result=rank(client)['runs'][0]['result']
+    assert [f['candidate_id'] for f in result['feasibility_flags']]==['A3']
+    assert 'A3' in {r['candidate_id'] for r in result['topsis']['ranked']}
 
 def test_landmark_reference_is_not_misrepresented_as_crossing_or_itb_gate(client):
     response = client.get('/api/geography/jatinangor')

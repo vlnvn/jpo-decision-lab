@@ -30,7 +30,8 @@ SQLite files are written to `data/jpo.sqlite3` by default, never committed to Gi
 | POST | `/api/workspace/clear` | Destructively clear measurements/judgments/runs |
 | PUT | `/api/candidates/{id}` | Update a study candidate / verified coordinate |
 | PUT | `/api/measurements` | Record checked user observation value with source |
-| POST | `/api/experts` | Add actual expert identity |
+| POST | `/api/experts` | Add actual expert identity (duplicate names rejected) |
+| DELETE | `/api/experts/{id}` | Remove a field-mode expert and their judgments (audited) |
 | PUT | `/api/judgments` | Save group/local pairwise comparisons |
 | POST | `/api/rankings` | Perform Fuzzy AHP and TOPSIS server-side, store snapshot |
 | POST | `/api/observations` | Save aggregate observation after a current baseline |
@@ -45,10 +46,10 @@ OpenAPI schema: `http://127.0.0.1:8000/api/docs` after starting the server.
 2. No ranking until all 56 values are checked, at least one panel is present, and all required pairwise matrices are complete.
 3. Each expert's crisp modal matrix must have `CR ≤ 0.10`, or computation fails.
 4. In user-entered data mode, all candidate identities must be explicitly confirmed; coordinate verification is separate.
-5. IoT aggregate cannot be entered without a baseline calculated from the current dataset. Applying the same reading twice is rejected.
+5. IoT aggregate cannot be entered before a baseline ranking exists in the current workspace. Several observations may be recorded and applied before re-ranking; applying the same reading twice is rejected. Counts must be whole numbers and the 15-minute peak cannot exceed the hourly total.
 6. A speed observation updates C1.2 only if its `calibrated` flag is true.
 7. Synthetic and field values cannot be mixed; clear workspace before switching to real data.
-8. Every saved ranking fingerprint includes candidate/criteria values and judgments. Source edits mark previous runs stale.
+8. Every saved ranking fingerprint includes candidate/criteria values and judgments. Source edits mark previous runs stale. Each new ranking is compared with the previous ranking of the same workspace (rank shift, score change, Spearman ρ).
 9. Four contextual landmark pins show sourced area references but never count as verified crossings; crossing pins require independently confirmed coordinates with source text. The Jatinangor polygon is source-attributed, geometrically simplified contextual reference, separate from the SQLite-backed candidate coordinates. See `docs/GEO_SOURCE.md`.
 
 ## Future production requirements

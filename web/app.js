@@ -49,8 +49,12 @@
             data = { detail: `HTTP ${res.status}` };
         }
         if (!res.ok) {
-            const detail = data.detail;
-            throw new Error(typeof detail === 'string' ? detail : typeof detail === 'object' ? JSON.stringify(detail) : `HTTP ${res.status}`);
+            const detail = data?.detail;
+            let message = `Permintaan gagal (HTTP ${res.status}).`;
+            if (typeof detail === 'string') message = detail;
+            else if (Array.isArray(detail)) message = detail.map(d => d?.msg || String(d)).join('; ');
+            else if (detail && typeof detail === 'object') message = detail.message || Object.values(detail).join('; ');
+            throw new Error(message);
         }
         return data;
     }
@@ -100,7 +104,7 @@
         const count = state.readiness;
         return `<section class="studio-intro"><div class="studio-intro-copy"><p class="studio-context">Kecamatan Jatinangor · Sumedang</p><h1>Kajian lokasi JPO Jatinangor</h1><p>Bandingkan empat kandidat berdasarkan data lokasi dan penilaian pakar.</p></div><div class="head-actions">${actions}</div></section>` +
             banner() +
-            `<div class="study-strip" aria-label="Kondisi data penelitian"><div class="strip-cell"><span>Kandidat</span><strong>${state.candidates.length} lokasi</strong><small>Dari paper penelitian</small></div><div class="strip-cell"><span>Penilai</span><strong>${count.experts} orang</strong><small>Termasuk panel simulasi</small></div><div class="strip-cell"><span>Nilai ditinjau</span><strong>${count.measured} <em>/ ${count.expected}</em></strong><small>4 lokasi × 14 indikator</small></div><div class="strip-cell"><span>Titik terverifikasi</span><strong>${count.coordinates_verified} <em>/ ${state.candidates.length}</em></strong><small>Hasil pemeriksaan lapangan</small></div></div>` +
+            `<div class="study-strip" aria-label="Kondisi data penelitian"><div class="strip-cell"><span>Kandidat</span><strong>${state.candidates.length} lokasi</strong><small>Dari paper penelitian</small></div><div class="strip-cell"><span>Penilai</span><strong>${count.experts} orang</strong><small>${mode() === 'synthetic' ? 'Panel simulasi' : 'Penilai terdaftar'}</small></div><div class="strip-cell"><span>Nilai ditinjau</span><strong>${count.measured} <em>/ ${count.expected}</em></strong><small>4 lokasi × 14 indikator</small></div><div class="strip-cell"><span>Titik terverifikasi</span><strong>${count.coordinates_verified} <em>/ ${state.candidates.length}</em></strong><small>Hasil pemeriksaan lapangan</small></div></div>` +
             `<section class="studio-map" aria-labelledby="map-heading"><div class="map-topline"><div class="map-title"><h2 id="map-heading">Wilayah dan kandidat</h2><p>Pin A1–A4 menunjukkan kawasan referensi, bukan titik pembangunan JPO.</p></div><div class="map-controls"><div class="layer-toggle" role="group" aria-label="Gaya peta"><button type="button" data-action="map-style" data-style="vector" aria-pressed="${mapStyle==='vector'}">Minimal</button><button type="button" data-action="map-style" data-style="streets" aria-pressed="${mapStyle==='streets'}">Jalan</button></div><button type="button" class="map-control" data-action="toggle-mask" id="toggle-mask" aria-pressed="${mapMasked}">${mapMasked ? 'Redupkan luar' : 'Tampilkan luar'}</button><button type="button" class="map-control focus" data-action="focus-region">Fokus wilayah <span aria-hidden="true">⌖</span></button></div></div>
             <div class="map-body"><div class="map-stage" id="map-stage"><div class="map-underlay" id="map-underlay" aria-hidden="true"></div><div id="map" class="map" aria-label="Peta interaktif Kecamatan Jatinangor; klik lokasi hanya ketika mode pemilihan titik aktif"></div><div class="map-north" aria-hidden="true">N <span>↑</span></div><div class="map-legend"><span><i class="legend-swatch in"></i> Jatinangor</span><span><i class="legend-swatch out"></i> Di luar studi</span><span><i class="legend-point"></i> Pin referensi</span></div><div class="map-floating-caption"><strong>Jatinangor</strong><span>Sumedang, Jawa Barat</span><span class="map-caption-note">Batas untuk visualisasi</span></div><div class="basemap-status" id="basemap-status" role="status">Menghubungkan peta jalan…</div></div>
             <aside class="candidate-surface" aria-label="Panel kandidat lokasi"><div class="candidate-head"><h2>Kandidat lokasi <span class="candidate-count">${state.candidates.length} alternatif</span></h2><p>Pilih kandidat untuk melihat sumber dan status lokasinya.</p></div><div class="candidate-list">${registerRows()}</div><div class="candidate-bottom"><div class="candidate-progress-head"><span>Titik terverifikasi</span><b>${count.coordinates_verified} / ${state.candidates.length}</b></div><div class="candidate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${state.candidates.length}" aria-valuenow="${count.coordinates_verified}"><i style="width:${state.candidates.length ? (100 * count.coordinates_verified / state.candidates.length) : 0}%"></i></div><div class="candidate-warning"><strong>Catatan A4:</strong> nama lokasinya berbeda antara Bagian IV dan kesimpulan paper.</div></div></aside></div>
@@ -124,6 +128,25 @@
         const idx = Number(selectedLevel.slice(-1));
         return state.criteria.filter(r => r.group_index === idx).map(r => `${r.code} ${r.label}`);
     }
+    const pct = (v, d = 1) => `${num(v * 100, d)}%`;
+    const statusFor = id => (state.judgment_status || []).find(s => s.expert_id === id);
+    function levelCell(st) {
+        if (!st) return '<span class="matrix-state missing">—</span>';
+        if (!st.complete) return `<span class="matrix-state missing" title="${st.filled} dari ${st.total} perbandingan terisi">${st.filled}/${st.total}</span>`;
+        return st.consistent ? `<span class="matrix-state ok" title="Lengkap dan konsisten">✓ CR ${pct(st.cr)}</span>` : `<span class="matrix-state bad" title="CR melebihi batas 10%">CR ${pct(st.cr)}</span>`;
+    }
+    function judgmentOverview() {
+        if (!state.experts.length)
+            return `<div class="empty-panel"><b>Belum ada penilai</b><p>Klik Tambah penilai, lalu isi keenam matriks perbandingan. Setiap matriks harus lengkap dengan CR ≤ 10%.</p></div>`;
+        const levels = Object.keys(levelNames);
+        const rows = state.experts.map(e => {
+            const st = statusFor(e.id);
+            const cells = levels.map(lev => `<td><button type="button" class="matrix-link${Number(selectedExpert) === e.id && selectedLevel === lev ? ' current' : ''}" data-action="pick-matrix" data-expert="${e.id}" data-level="${lev}" aria-label="Buka matriks ${safe(levelNames[lev])} untuk ${safe(e.name)}">${levelCell(st?.levels.find(l => l.level === lev))}</button></td>`).join('');
+            const remove = mode() === 'synthetic' ? '' : button('remove-expert', 'Hapus', 'ghost small', `data-id="${e.id}" aria-label="Hapus penilai ${safe(e.name)}"`);
+            return `<tr><td><b>${safe(e.name)}</b><div class="note">${st?.complete && st?.consistent ? 'Siap dihitung' : 'Belum lengkap'}</div></td>${cells}<td>${remove}</td></tr>`;
+        }).join('');
+        return `<div class="panel"><div class="table-scroll" tabindex="0" role="region" aria-label="Status matriks setiap penilai"><table class="status-table"><thead><tr><th>Penilai</th>${levels.map(l => `<th>${safe(levelNames[l])}</th>`).join('')}<th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    }
     function weights() {
         if (!state.experts.length)
             selectedExpert = null;
@@ -132,40 +155,82 @@
         const expert = state.experts.find(e => e.id === Number(selectedExpert));
         const crit = levelCriteria();
         const existing = new Map(state.judgments.filter(j => j.expert_id === Number(selectedExpert) && j.level === selectedLevel).map(j => [`${j.pair_i}-${j.pair_j}`, j.intensity]));
+        const locked = !expert || mode() === 'synthetic';
+        const opts = [['', 'Belum diisi'], ...Array.from({ length: 8 }, (_, k) => [-(9 - k), `1/${9 - k} — B lebih penting`]), [1, '1 — sama penting'], ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => [n, `${n} — A lebih penting`])];
         let rows = '';
         for (let i = 0; i < crit.length; i++)
-            for (let j = i + 1; j < crit.length; j++) {
-                const found = existing.get(`${i}-${j}`);
-                const opts = [['', 'Belum diisi'], ...Array.from({ length: 8 }, (_, i) => [-(i + 2), `1/${i + 2} (kebalikan)`]), ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => [n, String(n)])];
-                rows += `<tr><td>${safe(crit[i])}</td><td>${safe(crit[j])}</td><td><select class="pair-select" data-pair-i="${i}" data-pair-j="${j}">${selectOptions(opts, found, false)}</select></td></tr>`;
-            }
-        return head('Penilaian kriteria', 'Bandingkan tingkat kepentingan kriteria. Bobot dihitung setelah penilaian lengkap dan konsisten.') + banner() +
-            `<div class="panel pad"><div class="form-inline"><div class="field"><label for="expert">Penilai</label><select id="expert">${selectOptions(state.experts.map(e => [e.id, e.name]), selectedExpert, true)}</select></div><div class="field"><label for="level">Matriks penilaian</label><select id="level">${selectOptions(Object.entries(levelNames), selectedLevel)}</select></div><button type="button" class="btn secondary" data-action="add-expert">Tambah penilai</button></div></div>
-     <div class="section-heading"><h2>${safe(levelNames[selectedLevel])}</h2><span>${rows.match(/<tr>/g)?.length || 0} PERBANDINGAN</span></div><div class="panel"><div class="table-scroll" tabindex="0" role="region" aria-label="Matriks perbandingan pakar"><table class="pairs-table"><thead><tr><th>Indikator A</th><th>Indikator B</th><th>Skala Saaty</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Belum ada kriteria</td></tr>'}</tbody></table></div><div class="panel pad"><div class="section-actions">${button('save-judgments', 'Simpan matriks', 'primary', (!expert || mode() === 'synthetic') ? 'disabled' : '')}${mode() === 'synthetic' ? '<span class="note">Bobot simulasi dibuat oleh generator; untuk penilaian asli, kosongkan workspace.</span>' : ''}</div></div></div><p class="footnote">Konvensi numerik Buckley geometric mean, skala triangular dan ambang CR crisp ≤0,10 adalah keputusan implementasi; naskah penelitian belum mengunci varian Fuzzy AHP. Penilaian 1 berarti sama penting, 2–9 berarti A lebih penting, kebalikan berarti B lebih penting.</p>`;
+            for (let j = i + 1; j < crit.length; j++)
+                rows += `<tr><td>${safe(crit[i])}</td><td>${safe(crit[j])}</td><td><select class="pair-select" data-pair-i="${i}" data-pair-j="${j}" aria-label="${safe(crit[i])} dibanding ${safe(crit[j])}" ${locked ? 'disabled' : ''}>${selectOptions(opts, existing.get(`${i}-${j}`), false)}</select></td></tr>`;
+        const current = statusFor(Number(selectedExpert))?.levels.find(l => l.level === selectedLevel);
+        const levelNote = current ? (current.complete ? (current.consistent ? `Lengkap · CR ${pct(current.cr)} (≤ 10%)` : `CR ${pct(current.cr)} melebihi 10% — tinjau ulang`) : `${current.filled} dari ${current.total} terisi`) : '';
+        return head('Penilaian kriteria', 'Bandingkan tingkat kepentingan kriteria. Bobot dihitung setelah semua matriks setiap penilai lengkap dan konsisten.') + banner() +
+            `<div class="section-heading"><h2>Status penilai</h2><span>${state.experts.length} PENILAI · 6 MATRIKS</span></div>${judgmentOverview()}
+     <div class="panel pad"><div class="form-inline"><div class="field"><label for="expert">Penilai</label><select id="expert">${selectOptions(state.experts.map(e => [e.id, e.name]), selectedExpert, true)}</select></div><div class="field"><label for="level">Matriks penilaian</label><select id="level">${selectOptions(Object.entries(levelNames), selectedLevel)}</select></div><button type="button" class="btn secondary" data-action="add-expert" ${mode() === 'synthetic' ? 'disabled title="Kosongkan data simulasi untuk menambah penilai asli"' : ''}>Tambah penilai</button></div></div>
+     <div class="section-heading"><h2>${safe(levelNames[selectedLevel])}</h2><span>${rows.match(/<tr>/g)?.length || 0} PERBANDINGAN${levelNote ? ' · ' + safe(levelNote.toUpperCase()) : ''}</span></div><div class="panel"><div class="table-scroll" tabindex="0" role="region" aria-label="Matriks perbandingan pakar"><table class="pairs-table"><thead><tr><th>Indikator A</th><th>Indikator B</th><th>Skala Saaty</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Belum ada kriteria</td></tr>'}</tbody></table></div><div class="panel pad"><div class="section-actions">${button('save-judgments', 'Simpan matriks', 'primary', locked ? 'disabled' : '')}${mode() === 'synthetic' ? '<span class="note">Bobot simulasi dibuat oleh generator; untuk penilaian asli, kosongkan workspace.</span>' : !expert ? '<span class="note">Tambahkan penilai terlebih dahulu.</span>' : '<span class="note">Pilihan "Belum diisi" menghapus perbandingan yang tersimpan.</span>'}</div></div></div><p class="footnote">Konvensi numerik Buckley geometric mean, skala triangular dan ambang CR crisp ≤0,10 adalah keputusan implementasi; naskah penelitian belum mengunci varian Fuzzy AHP. Penilaian 1 berarti sama penting, 2–9 berarti A lebih penting, kebalikan berarti B lebih penting.</p>`;
+    }
+    const labelOf = id => cById(id)?.label || id;
+    function readinessChecklist() {
+        const r = state.readiness, n = state.candidates.length;
+        const items = [
+            [r.mode !== 'empty', 'Data workspace', r.mode === 'empty' ? 'Mulai simulasi atau isi data penelitian.' : modeLabel(), 'overview'],
+            [r.complete, 'Matriks keputusan', `${r.measured} / ${r.expected} nilai diperiksa`, 'measurements'],
+            [r.judgments_complete, 'Penilaian pakar', r.experts ? (r.judgments_complete ? `${r.experts} penilai, semua matriks lengkap dan konsisten` : 'Ada matriks yang belum lengkap atau CR > 10%') : 'Belum ada penilai', 'weights'],
+        ];
+        if (r.identities_required) items.push([r.identities_verified === n, 'Identitas kandidat', `${r.identities_verified} / ${n} dikonfirmasi tim`, 'overview']);
+        const ready = items.every(i => i[0]);
+        return { ready, html: `<div class="panel pad readiness"><div class="panel-title"><h2>Kesiapan perhitungan</h2><span>${ready ? 'SIAP DIHITUNG' : 'BELUM SIAP'}</span></div><ul class="readiness-list">${items.map(([ok, title, detail, target]) => `<li class="${ok ? 'ok' : 'todo'}"><span class="readiness-mark" aria-hidden="true">${ok ? '✓' : '•'}</span><span><b>${safe(title)}</b><small>${safe(detail)}</small></span>${ok ? '' : `<button type="button" class="btn ghost small" data-screen="${target}">Lengkapi</button>`}</li>`).join('')}</ul></div>` };
+    }
+    function comparisonPanel(cmp, run) {
+        if (!cmp) return `<div class="panel pad"><h2>Validasi: sebelum vs sesudah</h2><p class="note">Ini perhitungan pertama pada workspace ini, sehingga belum ada peringkat pembanding. Setelah observasi lapangan diterapkan, jalankan perhitungan lagi untuk membandingkan peringkat awal dan peringkat yang diperbarui.</p></div>`;
+        const verdict = cmp.stable ? '<span class="pill ok">Relatif stabil</span>' : '<span class="pill warn">Perlu ditinjau</span>';
+        return `<div class="panel pad comparison-panel"><div class="panel-title"><h2>Validasi: sebelum vs sesudah</h2>${verdict}</div><p class="note">Dibandingkan dengan perhitungan #${cmp.previous_run_id}. Spearman ρ = ${num(cmp.spearman, 2)} · peringkat teratas ${cmp.leader_changed ? '<b>berubah</b>' : 'tetap'} · pergeseran terbesar ${cmp.max_rank_shift} posisi.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Perbandingan peringkat sebelum dan sesudah"><table class="table-small comparison-table"><thead><tr><th>Kandidat</th><th>Sebelum</th><th>Sesudah</th><th>Perubahan</th><th>Δ skor</th></tr></thead><tbody>${cmp.rows.map(x => `<tr><td>${safe(labelOf(x.candidate_id))}</td><td class="num">${x.previous_rank}</td><td class="num">${x.rank}</td><td class="num ${x.rank_change > 0 ? 'up' : x.rank_change < 0 ? 'down' : ''}">${x.rank_change > 0 ? '▲ ' + x.rank_change : x.rank_change < 0 ? '▼ ' + Math.abs(x.rank_change) : '='}</td><td class="num">${x.score_change >= 0 ? '+' : ''}${num(x.score_change, 4)}</td></tr>`).join('')}</tbody></table></div><p class="footnote">Kriteria implementasi: "relatif stabil" bila peringkat teratas tidak berubah dan tidak ada kandidat bergeser lebih dari satu posisi. Perubahan besar menjadi alasan meninjau data awal, definisi kriteria, atau bobot (Bagian IV.E paper).</p></div>`;
+    }
+    function robustnessPanel(r) {
+        const groups = state.groups;
+        const sens = r.sensitivity || [];
+        const changed = sens.filter(s => s.leader_changed).length;
+        const sensRows = sens.map(s => `<tr><td>${safe(groups[s.group])}</td><td>${s.factor > 1 ? '+10%' : '−10%'}</td><td>${safe(labelOf(s.leader_id || state.candidates[s.leader_index]?.id))}</td><td>${s.leader_changed ? '<span class="pill warn">Berubah</span>' : 'Tetap'}</td></tr>`).join('');
+        const loo = r.leave_one_out || [];
+        const looRows = loo.map(x => `<li><b>Tanpa ${safe(x.removed_id)}:</b> ${x.order_ids.map(safe).join(' · ')} — ${x.reversal_ids.length ? `<span class="pill warn">pembalikan ${x.reversal_ids.map(([a, b]) => `${safe(a)}↔${safe(b)}`).join(', ')}</span>` : 'urutan relatif tetap'}</li>`).join('');
+        const ahp = r.ahp_comparison?.ranked || [];
+        const sameOrder = ahp.map(x => x.candidate_id).join() === (r.topsis?.ranked || []).map(x => x.candidate_id).join();
+        return `<div class="panel pad"><h2>Ketahanan hasil</h2><h3>Sensitivitas bobot kelompok ±10%</h3><p class="note">${changed} dari ${sens.length} skenario mengubah peringkat teratas.</p>${sensRows ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Skenario sensitivitas"><table class="table-small"><thead><tr><th>Kelompok</th><th>Perubahan</th><th>Peringkat teratas</th><th>Status</th></tr></thead><tbody>${sensRows}</tbody></table></div>` : ''}
+            ${loo.length ? `<hr class="rule"><h3>Penghapusan kandidat (rank reversal)</h3><p class="note">Setiap kandidat dikeluarkan bergantian, lalu TOPSIS dihitung ulang untuk tiga kandidat sisanya.</p><ul class="analysis-list">${looRows}</ul>` : ''}
+            <hr class="rule"><h3>AHP konvensional vs Fuzzy AHP</h3><p class="note">${sameOrder ? 'Urutan sama dengan Fuzzy AHP–TOPSIS.' : '<b>Urutan berbeda</b> dari Fuzzy AHP–TOPSIS.'}</p><p class="note">${ahp.map(x => `${safe(labelOf(x.candidate_id))} (${num(x.score, 4)})`).join(' · ')}</p>
+            <hr class="rule"><h3>Diagnostik konsistensi</h3>${(r.weights?.diagnostics || []).map(x => `<p class="metadata">${safe(x.expert)} · ${safe(levelNames[x.level])}: CR ${num(x.cr * 100, 2)}%</p>`).join('')}</div>`;
+    }
+    function weightsPanel(r) {
+        const gw = r.weights?.group_weights || [];
+        return `<div class="panel pad"><div class="panel-title"><h2>Bobot Fuzzy AHP</h2><span>Jumlah = 1</span></div>${gw.length ? `<h3>Bobot kelompok</h3><div class="table-scroll"><table class="table-small"><thead><tr><th>Kelompok</th><th>Fuzzy AHP</th><th>AHP</th></tr></thead><tbody>${state.groups.map((g, i) => `<tr><td>${safe(g)}</td><td class="num">${pct(gw[i], 2)}</td><td class="num">${r.weights.crisp_group_weights ? pct(r.weights.crisp_group_weights[i], 2) : '—'}</td></tr>`).join('')}</tbody></table></div><h3>Bobot global subkriteria</h3>` : ''}<div class="table-scroll"><table><thead><tr><th>Kode</th><th>Indikator</th><th>Arah</th><th>Bobot</th></tr></thead><tbody>${state.criteria.map((c, i) => `<tr><td class="metadata">${safe(c.code)}</td><td>${safe(c.label)}</td><td>${safe(c.direction)}</td><td class="num">${num(r.weights.weights[i] * 100, 2)}%</td></tr>`).join('')}</tbody></table></div></div>`;
     }
     function ranking() {
         const run = recentRun(), r = run?.result;
         const records = r?.topsis?.ranked || [];
         const leader = records[0];
-        const leadHtml = leader ? `<div class="ranking-lead${run?.stale ? ' is-stale' : ''}"><div><span class="ranking-label">${run?.stale ? 'Hasil sebelumnya · perlu hitung ulang' : 'Prioritas kajian tertinggi'}</span><h2>${safe(cById(leader.candidate_id)?.label || leader.candidate_id)}</h2><p>Urutan dihitung dari bobot dan nilai kandidat; keputusan pembangunan tetap memerlukan kajian teknis.</p></div><div class="ranking-lead-score"><span>Skor TOPSIS</span><b>${num(leader.score,4)}</b><small>Nilai relatif, bukan peluang</small></div></div>` : '';
+        const flags = new Map((r?.feasibility_flags || []).map(f => [f.candidate_id, f.reasons]));
+        const check = readinessChecklist();
+        const leadHtml = leader ? `<div class="ranking-lead${run?.stale ? ' is-stale' : ''}"><div><span class="ranking-label">${run?.stale ? 'Hasil sebelumnya · perlu hitung ulang' : 'Prioritas kajian tertinggi'}</span><h2>${safe(labelOf(leader.candidate_id))}</h2><p>Urutan dihitung dari bobot dan nilai kandidat; keputusan pembangunan tetap memerlukan kajian teknis.</p></div><div class="ranking-lead-score"><span>Skor TOPSIS</span><b>${num(leader.score,4)}</b><small>Nilai relatif, bukan peluang</small></div></div>` : '';
+        const flagHtml = flags.size ? `<div class="mode-banner flag-banner"><div><b>Kandidat ditandai untuk kajian teknis</b><span>${[...flags].map(([id, reasons]) => `${safe(id)}: ${reasons.map(safe).join('; ')}`).join(' · ')}. Kandidat tetap diperingkat, tetapi skor tinggi tidak boleh menutupi syarat kelayakan dasar.</span></div></div>` : '';
         let output = !run ? `<div class="empty-panel"><b>Belum ada hasil perhitungan</b><p>Lengkapi seluruh nilai dan penilaian pakar, lalu jalankan TOPSIS. Sistem tidak membuat nilai hasil otomatis.</p></div>` :
-            `${run.stale ? '<div class="stale-note" role="status"><strong>Hasil tidak mutakhir</strong><span>Input berubah setelah perhitungan terakhir. Klik Jalankan perhitungan untuk memperbarui urutan.</span></div>' : ''}${leadHtml}<div class="panel pad" style="margin-bottom:17px"><div class="panel-title"><h2>Urutan prioritas kajian</h2><span class="pill ${run.mode === 'synthetic' ? 'synthetic' : ''}">${safe(run.mode === 'synthetic' ? 'Simulasi' : 'Input pengguna')}</span></div>${r.data_quality?.period_warnings?.length ? `<div class="mode-banner"><div><b>Peringatan: periode tidak seragam pada ${r.data_quality.period_warnings.length} indikator.</b><span>Hasil masih bersifat eksploratif. Samakan jendela observasi antarlokasi sebelum membuat kesimpulan lapangan.</span></div></div>` : ''}<div class="table-scroll" tabindex="0" role="region" aria-label="Hasil pemeringkatan"><table class="rank-table"><thead><tr><th>Rank</th><th>Kandidat</th><th>Skor C*</th><th>Perbandingan skor</th></tr></thead><tbody>${records.map(rec => `<tr><td class="rank-no">${rec.rank.toString().padStart(2, '0')}</td><td>${safe(cById(rec.candidate_id)?.label || rec.candidate_id)}</td><td class="rank-score">${num(rec.score, 4)}</td><td><div class="score-track"><span style="width:${Math.max(0, Math.min(100, rec.score * 100))}%"></span></div></td></tr>`).join('')}</tbody></table></div><p class="footnote">Koefisien TOPSIS ini adalah prioritas kajian menurut data dan bobot yang diberikan, bukan probabilitas kecelakaan atau rekomendasi konstruksi.</p></div>
-     <div class="run-grid"><div class="panel pad"><div class="panel-title"><h2>Bobot global</h2><span>Jumlah = 1</span></div><div class="table-scroll"><table><thead><tr><th>Kode</th><th>Indikator</th><th>Bobot</th></tr></thead><tbody>${state.criteria.map((c, i) => `<tr><td class="metadata">${safe(c.code)}</td><td>${safe(c.label)}</td><td class="num">${num(r.weights.weights[i] * 100, 2)}%</td></tr>`).join('')}</tbody></table></div></div><div class="panel pad"><h2>Ketahanan hasil</h2><p class="subheading">Setiap bobot kelompok dinaikkan atau diturunkan 10%, kemudian seluruh bobot dinormalisasi kembali.</p><p class="note">${r.sensitivity.filter(s => s.leader_changed).length} dari ${r.sensitivity.length} skenario mengubah peringkat teratas. Perubahan ini diuji pada dataset saat perhitungan disimpan.</p><hr class="rule"><h3>AHP konvensional</h3><p class="note">Urutan pembanding: ${r.ahp_comparison.ranked.map(x => safe(cById(x.candidate_id)?.label || x.candidate_id)).join(' · ')}</p><hr class="rule"><h3>Diagnostik konsistensi</h3>${r.weights.diagnostics.map(x => `<p class="metadata">${safe(x.expert)} · ${safe(levelNames[x.level])}: CR ${num(x.cr * 100, 2)}%</p>`).join('')}</div></div>`;
-        return head('Pemeringkatan kandidat', 'Bandingkan empat lokasi menggunakan nilai pengukuran dan bobot hasil penilaian.', button('run-ranking', 'Jalankan perhitungan', 'primary')) + banner() + output;
+            `${run.stale ? '<div class="stale-note" role="status"><strong>Hasil tidak mutakhir</strong><span>Input berubah setelah perhitungan terakhir. Klik Jalankan perhitungan untuk memperbarui urutan.</span></div>' : ''}${leadHtml}<div class="panel pad" style="margin-bottom:17px"><div class="panel-title"><h2>Urutan prioritas kajian</h2><span class="pill ${run.mode === 'synthetic' ? 'synthetic' : ''}">${safe(run.mode === 'synthetic' ? 'Simulasi' : 'Input pengguna')} · #${run.id} · ${safe(inWIB(run.created_at))}</span></div>${r.data_quality?.period_warnings?.length ? `<div class="mode-banner"><div><b>Peringatan: periode tidak seragam pada ${r.data_quality.period_warnings.length} indikator (${r.data_quality.period_warnings.map(w => safe(w.criterion)).join(', ')}).</b><span>Hasil masih bersifat eksploratif. Samakan jendela observasi antarlokasi sebelum membuat kesimpulan lapangan.</span></div></div>` : ''}${flagHtml}<div class="table-scroll" tabindex="0" role="region" aria-label="Hasil pemeringkatan"><table class="rank-table"><thead><tr><th>Rank</th><th>Kandidat</th><th>Skor C*</th><th>D⁺ / D⁻</th><th>Perbandingan skor</th></tr></thead><tbody>${records.map(rec => `<tr><td class="rank-no">${rec.rank.toString().padStart(2, '0')}</td><td>${safe(labelOf(rec.candidate_id))}${flags.has(rec.candidate_id) ? ' <span class="pill warn" title="' + safe(flags.get(rec.candidate_id).join('; ')) + '">Perlu kajian teknis</span>' : ''}</td><td class="rank-score">${num(rec.score, 4)}</td><td class="metadata">${num(rec.d_plus, 4)} / ${num(rec.d_minus, 4)}</td><td><div class="score-track"><span style="width:${Math.max(0, Math.min(100, rec.score * 100))}%"></span></div></td></tr>`).join('')}</tbody></table></div><p class="footnote">C* = D⁻ / (D⁺ + D⁻). Koefisien TOPSIS ini adalah prioritas kajian menurut data dan bobot yang diberikan, bukan probabilitas kecelakaan atau rekomendasi konstruksi.</p></div>
+     ${comparisonPanel(r.comparison_with_previous, run)}
+     <div class="run-grid">${weightsPanel(r)}${robustnessPanel(r)}</div>`;
+        const showChecklist = !check.ready || !run;
+        return head('Pemeringkatan kandidat', 'Bandingkan empat lokasi menggunakan nilai pengukuran dan bobot hasil penilaian.', button('run-ranking', 'Jalankan perhitungan', 'primary')) + banner() + (showChecklist ? check.html : '') + output;
     }
     function observations() {
         const obs = state.observations;
         const options = state.candidates.map(c => [c.id, `${c.id} — ${c.label}`]);
-        const notReady = !state.runs.length;
+        const notReady = !state.readiness.has_baseline;
         return head('Observasi lanjutan', 'Catat pengamatan baru, terapkan pada indikator yang sesuai, lalu hitung ulang prioritas.') + banner() +
-            `<div class="run-grid"><section class="panel pad"><div class="panel-title"><h2>Catat observasi</h2><span>C1.3 · C2.1 · C2.2</span></div><form id="observation-form" class="grid-form"><div class="field wide"><label for="o-location">Lokasi</label><select id="o-location" name="candidate_id">${selectOptions(options, selectedCandidate)}</select></div><div class="field"><label for="o-ped">Penyeberang / jam</label><input type="number" id="o-ped" name="pedestrians_hour" min="0" step="1" required></div><div class="field"><label for="o-peak">Puncak / 15 menit</label><input type="number" id="o-peak" name="peak_15min" min="0" step="1" required></div><div class="field"><label for="o-vehicles">Kendaraan / jam</label><input type="number" id="o-vehicles" name="vehicles_hour" min="0" step="1" required></div><div class="field"><label for="o-speed">Kecepatan km/jam (opsional)</label><input type="number" id="o-speed" name="speed_kmh" min="0" max="250" step="0.1"></div><div class="field wide"><label class="check"><input type="checkbox" name="calibrated"><span>Kecepatan telah diukur dengan alat terkalibrasi (C1.2)</span></label></div><div class="field wide"><label for="o-source">Asal data / instrumen</label><input id="o-source" name="source" placeholder="Contoh: survei manual; lokasi dan tanggal" required minlength="4"></div><div class="field wide"><label for="o-period">Periode pengamatan</label><input id="o-period" name="period" placeholder="Tanggal dan jam, zona waktu" required minlength="3"></div><div class="form-actions field wide"><button type="submit" class="btn" ${notReady ? 'disabled' : ''}>Simpan observasi</button></div></form>${notReady ? '<p class="note">Hitung peringkat awal lebih dahulu agar validasi punya baseline yang jelas.</p>' : ''}</section>
+            `<div class="run-grid"><section class="panel pad"><div class="panel-title"><h2>Catat observasi</h2><span>C1.3 · C2.1 · C2.2</span></div><form id="observation-form" class="grid-form"><div class="field wide"><label for="o-location">Lokasi</label><select id="o-location" name="candidate_id">${selectOptions(options, selectedCandidate)}</select></div><div class="field"><label for="o-ped">Penyeberang / jam</label><input type="number" id="o-ped" name="pedestrians_hour" min="0" step="1" required></div><div class="field"><label for="o-peak">Puncak / 15 menit</label><input type="number" id="o-peak" name="peak_15min" min="0" step="1" required></div><div class="field"><label for="o-vehicles">Kendaraan / jam</label><input type="number" id="o-vehicles" name="vehicles_hour" min="0" step="1" required></div><div class="field"><label for="o-speed">Kecepatan km/jam (opsional)</label><input type="number" id="o-speed" name="speed_kmh" min="0" max="250" step="0.1"></div><div class="field wide"><label class="check"><input type="checkbox" name="calibrated"><span>Kecepatan telah diukur dengan alat terkalibrasi (C1.2)</span></label></div><div class="field wide"><label for="o-source">Asal data / instrumen</label><input id="o-source" name="source" placeholder="Contoh: survei manual; lokasi dan tanggal" required minlength="4"></div><div class="field wide"><label for="o-period">Periode pengamatan</label><input id="o-period" name="period" placeholder="Tanggal dan jam, zona waktu" required minlength="3"></div><div class="form-actions field wide"><button type="submit" class="btn" ${notReady ? 'disabled' : ''}>Simpan observasi</button></div></form>${notReady ? '<p class="note">Hitung peringkat awal lebih dahulu agar validasi punya baseline yang jelas.</p>' : state.observations.some(o => !o.applied) ? '<p class="note">Ada observasi yang belum diterapkan. Terapkan, lalu jalankan perhitungan ulang untuk melihat perbandingan sebelum vs sesudah.</p>' : ''}</section>
       <aside class="panel pad"><h2>Aturan pembaruan</h2><ul class="analysis-list"><li>Jumlah kendaraan memperbarui C1.3.</li><li>Jumlah penyeberang dan puncak 15 menit memperbarui C2.1 dan C2.2.</li><li>Kecepatan hanya memperbarui C1.2 jika sumber terkalibrasi.</li><li>Pembaharuan dibuat eksplisit dan dicatat di audit.</li><li>Setelah observasi diterapkan, jalankan TOPSIS lagi untuk menilai perubahan.</li></ul><hr class="rule"><p class="note">Penggunaan data sintetis tetap diberi label simulasi meskipun penghitungan ulang berjalan. Tidak ada klaim bahwa kamera sedang aktif.</p></aside></div>
-      <div class="section-heading"><h2>Riwayat observasi</h2><span>${obs.length} CATATAN</span></div><div class="panel table-scroll observation-table-scroll" tabindex="0" role="region" aria-label="Riwayat observasi"><table class="observation-history-table"><thead><tr><th>Waktu (WIB)</th><th>Lokasi</th><th>Penyeberang/jam</th><th>Kendaraan/jam</th><th>Asal</th><th>Status</th></tr></thead><tbody>${obs.length ? obs.map(o => `<tr><td class="metadata" data-label="Waktu">${safe(inWIB(o.created_at))}</td><td data-label="Lokasi">${safe(o.candidate_id)}</td><td data-label="Penyeberang/jam">${cl(o.pedestrians_hour)}</td><td data-label="Kendaraan/jam">${cl(o.vehicles_hour)}</td><td data-label="Asal">${o.origin === 'synthetic' ? 'Simulasi' : 'Input pengguna'}</td><td data-label="Status">${o.applied ? '<span class="pill">Diterapkan</span>' : button('apply-observation', 'Terapkan', 'secondary small', `data-id="${o.id}"`)}</td></tr>`).join('') : '<tr><td colspan="6" class="empty-panel">Belum ada catatan observasi.</td></tr>'}</tbody></table></div>`;
+      <div class="section-heading"><h2>Riwayat observasi</h2><span>${obs.length} CATATAN</span></div><div class="panel table-scroll observation-table-scroll" tabindex="0" role="region" aria-label="Riwayat observasi"><table class="observation-history-table"><thead><tr><th>Waktu (WIB)</th><th>Lokasi</th><th>Penyeberang/jam</th><th>Puncak/15 mnt</th><th>Kendaraan/jam</th><th>Kecepatan</th><th>Periode</th><th>Asal</th><th>Status</th></tr></thead><tbody>${obs.length ? obs.map(o => `<tr><td class="metadata" data-label="Waktu">${safe(inWIB(o.created_at))}</td><td data-label="Lokasi">${safe(o.candidate_id)}</td><td data-label="Penyeberang/jam">${cl(o.pedestrians_hour)}</td><td data-label="Puncak/15 mnt">${cl(o.peak_15min)}</td><td data-label="Kendaraan/jam">${cl(o.vehicles_hour)}</td><td data-label="Kecepatan">${o.speed_kmh === null ? '—' : cl(o.speed_kmh) + (o.calibrated ? ' km/jam ✓' : ' km/jam (tidak dipakai)')}</td><td data-label="Periode">${safe(o.period)}</td><td data-label="Asal">${o.origin === 'synthetic' ? 'Simulasi' : 'Input pengguna'}</td><td data-label="Status">${o.applied ? '<span class="pill">Diterapkan</span>' : button('apply-observation', 'Terapkan', 'secondary small', `data-id="${o.id}"`)}</td></tr>`).join('') : '<tr><td colspan="9" class="empty-panel">Belum ada catatan observasi.</td></tr>'}</tbody></table></div>`;
     }
     const auditActionLabels = {
         workspace_cleared:'Workspace dikosongkan', scenario_generated:'Skenario dibuat',
         candidate_changed:'Kandidat diperbarui', measurement_changed:'Nilai pengukuran diperbarui',
-        expert_added:'Penilai ditambahkan', judgments_updated:'Perbandingan pakar disimpan',
+        expert_added:'Penilai ditambahkan', expert_removed:'Penilai dihapus', judgments_updated:'Perbandingan pakar disimpan',
         ranking_computed:'Pemeringkatan dihitung', observation_recorded:'Observasi dicatat',
         observation_applied:'Observasi diterapkan'
     };
@@ -182,6 +247,10 @@
             return;
         if (mapInstance) {
             try {
+                // Stop running pan/zoom animations first; removing a map mid-animation
+                // makes Leaflet throw "_leaflet_pos" from its pending animation frame.
+                mapInstance.stop();
+                mapInstance.off();
                 mapInstance.remove();
             }
             catch { }
@@ -203,7 +272,7 @@
         if (screen === 'overview')
             requestAnimationFrame(initMap);
         if (screen === 'weights') {
-            document.getElementById('expert')?.addEventListener('change', e => { selectedExpert = Number(e.target.value); render(); });
+            document.getElementById('expert')?.addEventListener('change', e => { selectedExpert = e.target.value === '' ? null : Number(e.target.value); render(); });
             document.getElementById('level')?.addEventListener('change', e => { selectedLevel = e.target.value; render(); });
         }
         document.getElementById('observation-form')?.addEventListener('submit', saveObservation);
@@ -426,7 +495,9 @@
     function openMeasurement(id, code) {
         const c = cById(id);
         const crit = state.criteria.find(x => x.code === code), r = dataMap().get(id + '|' + code);
-        open(`<h2>${safe(code)} · ${safe(crit.label)}</h2><p>${safe(c.label)} · ${safe(crit.definition)}</p><form id="measurement-form" class="grid-form"><div class="field"><label>Nilai (${safe(crit.unit)})</label><input type="number" name="value" min="0" step="any" value="${r?.value ?? ''}" required ${mode() === 'synthetic' ? 'disabled' : ''}></div><div class="field"><label>Arah prioritas</label><input value="${safe(crit.direction)}" disabled></div><div class="field wide"><label>Asal data / instrumen</label><textarea name="source" required maxlength="1000" ${mode() === 'synthetic' ? 'disabled' : ''}>${safe(r?.source || '')}</textarea></div><div class="field wide"><label>Periode, cakupan atau metode</label><input name="period" maxlength="200" value="${safe(r?.period || '')}" required ${mode() === 'synthetic' ? 'disabled' : ''}></div><div class="field wide"><label class="check"><input type="checkbox" name="checked" ${r?.checked ? 'checked' : ''} ${mode() === 'synthetic' ? 'disabled' : ''}><span>Satuan, periode, dan sumber sudah ditinjau</span></label></div><div class="field wide form-actions"><button type="button" class="btn secondary" data-action="close-modal">Tutup</button>${mode() !== 'synthetic' ? '<button type="submit" class="btn">Simpan data</button>' : ''}</div></form>`);
+        const ordinal = code === 'C4.2' || code === 'C4.3';
+        const integer = ordinal || ['C1.1', 'C1.3', 'C1.4', 'C2.1', 'C2.2'].includes(code);
+        open(`<h2>${safe(code)} · ${safe(crit.label)}</h2><p>${safe(c.label)} · ${safe(crit.definition)}</p><form id="measurement-form" class="grid-form"><div class="field"><label>Nilai (${safe(crit.unit)})</label><input type="number" name="value" min="${code === 'C1.4' || ordinal ? 1 : 0}" ${ordinal ? 'max="5"' : ''} step="${integer ? 1 : 'any'}" value="${r?.value ?? ''}" required ${mode() === 'synthetic' ? 'disabled' : ''}></div><div class="field"><label>Arah prioritas</label><input value="${safe(crit.direction)}" disabled></div><div class="field wide"><label>Asal data / instrumen</label><textarea name="source" required maxlength="1000" ${mode() === 'synthetic' ? 'disabled' : ''}>${safe(r?.source || '')}</textarea></div><div class="field wide"><label>Periode, cakupan atau metode</label><input name="period" maxlength="200" value="${safe(r?.period || '')}" required ${mode() === 'synthetic' ? 'disabled' : ''}></div><div class="field wide"><label class="check"><input type="checkbox" name="checked" ${r?.checked ? 'checked' : ''} ${mode() === 'synthetic' ? 'disabled' : ''}><span>Satuan, periode, dan sumber sudah ditinjau</span></label></div><div class="field wide form-actions"><button type="button" class="btn secondary" data-action="close-modal">Tutup</button>${mode() !== 'synthetic' ? '<button type="submit" class="btn">Simpan data</button>' : ''}</div></form>`);
         document.getElementById('measurement-form').addEventListener('submit', async (e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
@@ -452,8 +523,13 @@
             return;
         }
         const selects = [...view.querySelectorAll('[data-pair-i]')];
-        const pairs = selects.filter(x => x.value).map(x => ({ level: selectedLevel, i: Number(x.dataset.pairI), j: Number(x.dataset.pairJ), intensity: Number(x.value) }));
-        await mutate('/judgments', 'PUT', { expert_id: Number(selectedExpert), pairs }, 'Penilaian disimpan.');
+        const pairs = selects.map(x => ({ level: selectedLevel, i: Number(x.dataset.pairI), j: Number(x.dataset.pairJ), intensity: x.value === '' ? null : Number(x.value) }));
+        if (!await mutate('/judgments', 'PUT', { expert_id: Number(selectedExpert), pairs }))
+            return;
+        const st = statusFor(Number(selectedExpert))?.levels.find(l => l.level === selectedLevel);
+        if (!st || !st.complete) toast(`Penilaian disimpan (${st ? st.filled : 0} dari ${st ? st.total : pairs.length} terisi).`);
+        else if (st.consistent) toast(`Matriks ${levelNames[selectedLevel]} lengkap dan konsisten (CR ${pct(st.cr)}).`);
+        else toast(`Matriks disimpan, tetapi CR ${pct(st.cr)} melebihi 10%. Tinjau ulang perbandingan sebelum menghitung.`, true);
     }
     async function openAddExpert() {
         open('<h2>Tambahkan penilai</h2><p>Gunakan identitas penilai yang sebenarnya, bukan nilai simulasi. Penilaian tidak otomatis lengkap.</p><form id="expert-form"><div class="field"><label>Nama atau kode penilai</label><input name="name" minlength="3" maxlength="90" required></div><div class="form-actions"><button class="btn secondary" type="button" data-action="close-modal">Batal</button><button type="submit" class="btn">Tambahkan</button></div></form>');
@@ -530,6 +606,16 @@
         }
         else if (action === 'add-expert')
             openAddExpert();
+        else if (action === 'pick-matrix') {
+            selectedExpert = Number(target.dataset.expert);
+            selectedLevel = target.dataset.level;
+            render();
+        }
+        else if (action === 'remove-expert') {
+            const e = state.experts.find(x => x.id === Number(target.dataset.id));
+            if (e && window.confirm(`Hapus penilai "${e.name}" beserta seluruh perbandingannya? Tindakan ini tercatat di riwayat.`))
+                await mutate(`/experts/${e.id}`, 'DELETE', null, 'Penilai dihapus.');
+        }
         else if (action === 'save-judgments')
             saveJudgments();
         else if (action === 'run-ranking')

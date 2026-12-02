@@ -9,14 +9,16 @@ import os
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Literal
-from fastapi import FastAPI,HTTPException
+from fastapi import FastAPI,HTTPException,Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse,JSONResponse,Response
 from pydantic import BaseModel,Field,field_validator,model_validator
 from fastapi.staticfiles import StaticFiles
 from . import database as dbs
 from .catalog import GROUPS,REFERENCES,PAPER_TITLE,CRITERIA,REFERENCE_AREAS
 from .demo import demo_reset,ASSUMPTIONS
-from .mcdm import calculate_weights,topsis,sensitivity,ModelError,LEVELS,GROUP_SIZES,pairs
+from .mcdm import (calculate_weights,topsis,sensitivity,leave_one_out,spearman,level_status,
+                   ModelError,LEVELS,LEVEL_NAMES,level_size)
 
 ROOT=Path(__file__).resolve().parents[1]
 @asynccontextmanager
@@ -27,11 +29,44 @@ async def lifespan(_app:FastAPI):
 app=FastAPI(title='JPO Decision Lab',version='2.0.0',docs_url='/api/docs',openapi_url='/api/openapi.json',lifespan=lifespan)
 STATIC=ROOT/'web'
 
+FIELD_LABELS={'value':'Nilai','source':'Sumber data','period':'Periode','label':'Nama titik','name':'Nama penilai',
+    'seed':'Seed','pedestrians_hour':'Penyeberang/jam','peak_15min':'Puncak/15 menit','vehicles_hour':'Kendaraan/jam',
+    'speed_kmh':'Kecepatan','latitude':'Lintang','longitude':'Bujur','coordinate_source':'Sumber koordinat',
+    'note':'Catatan','intensity':'Intensitas','candidate_id':'Kandidat','code':'Kode kriteria','confirm':'Konfirmasi'}
+
+def _validation_text(err):
+    loc=[str(x) for x in err.get('loc',()) if x not in ('body',) and not isinstance(x,int)]
+    field=FIELD_LABELS.get(loc[-1],loc[-1]) if loc else None
+    kind=err.get('type','');ctx=err.get('ctx') or {}
+    if kind=='value_error':text=str(ctx.get('error') or err.get('msg','')).removeprefix('Value error, ')
+    elif kind=='greater_than_equal':text=f"minimal {ctx.get('ge')}"
+    elif kind=='less_than_equal':text=f"maksimal {ctx.get('le')}"
+    elif kind=='string_too_short':text=f"minimal {ctx.get('min_length')} karakter"
+    elif kind=='string_too_long':text=f"maksimal {ctx.get('max_length')} karakter"
+    elif kind=='missing':text='wajib diisi'
+    elif kind in ('float_parsing','int_parsing','float_type','int_type','int_from_float'):text='harus berupa angka yang valid'
+    elif kind=='literal_error':text='konfirmasi tidak sesuai'
+    else:text=err.get('msg','tidak valid')
+    return f'{field}: {text}' if field else text
+
+@app.exception_handler(RequestValidationError)
+async def validation_handler(_request:Request,exc:RequestValidationError):
+    """Readable Indonesian message instead of raw Pydantic error lists."""
+    return JSONResponse(status_code=422,content={'detail':'; '.join(dict.fromkeys(_validation_text(e) for e in exc.errors()))})
+
 def fail(code,message):raise HTTPException(status_code=code,detail=message)
 
 def number(v):
-    if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v):fail(422,'Value must be a finite number')
+    if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v):fail(422,'Nilai harus berupa angka yang valid')
     return float(v)
+
+# Non-compensatory screening (paper IV.D): flag, never exclude, candidates whose
+# basic feasibility indicators suggest a JPO may not fit. Thresholds are
+# implementation defaults documented in docs/METHOD.md and must be approved by experts.
+FEASIBILITY_RULES=[
+    ('C4.1',lambda v:v<=0,'Tidak ada ruang/lahan efektif untuk struktur JPO (C4.1 = 0 m²)'),
+    ('C4.2',lambda v:v>=5,'Hambatan fisik/geometrik pada skor maksimum (C4.2 = 5)'),
+]
 
 class CandidateUpdate(BaseModel):
     label:str=Field(min_length=3,max_length=110)
@@ -43,9 +78,10 @@ class CandidateUpdate(BaseModel):
     note:str=Field(default='',max_length=700)
     @model_validator(mode='after')
     def validate_map(self):
-        if (self.latitude is None)!=(self.longitude is None):raise ValueError('Both latitude and longitude are required')
-        if self.latitude is not None and not (-90<=self.latitude<=90 and -180<=self.longitude<=180):raise ValueError('Coordinates out of range')
-        if self.coordinate_verified and (self.latitude is None or not (self.coordinate_source or '').strip()):raise ValueError('Coordinate verification requires coordinates and a source')
+        if (self.latitude is None)!=(self.longitude is None):raise ValueError('Lintang dan bujur harus diisi bersamaan')
+        if self.latitude is not None and not (-90<=self.latitude<=90 and -180<=self.longitude<=180):raise ValueError('Koordinat di luar rentang')
+        if self.coordinate_verified and (self.latitude is None or not (self.coordinate_source or '').strip()):raise ValueError('Verifikasi koordinat memerlukan lintang, bujur, dan sumber koordinat')
+        if not self.label.strip() or len(self.label.strip())<3:raise ValueError('Nama titik minimal 3 karakter')
         return self
 
 class MeasurementUpdate(BaseModel):
@@ -67,11 +103,11 @@ class PairInput(BaseModel):
     level:str
     i:int=Field(ge=0)
     j:int=Field(ge=1)
-    intensity:int
+    intensity:int|None  # None clears a previously saved comparison
     @field_validator('intensity')
     @classmethod
     def valid_intensity(cls,v):
-        if v==0 or abs(v)>9:raise ValueError('Judgment must be ±1..±9')
+        if v is not None and (v==0 or abs(v)>9):raise ValueError('Intensitas harus ±1 sampai ±9')
         return v
 
 class JudgmentBatch(BaseModel):
@@ -89,8 +125,11 @@ class ObservationInput(BaseModel):
     period:str=Field(min_length=3,max_length=200)
     @model_validator(mode='after')
     def valid_period(self):
-        if self.peak_15min>self.pedestrians_hour:raise ValueError('Peak 15-min count exceeds hourly total')
-        if self.calibrated and self.speed_kmh is None:raise ValueError('Speed calibration flag requires speed')
+        for field in ('pedestrians_hour','peak_15min','vehicles_hour'):
+            if getattr(self,field)!=int(getattr(self,field)):raise ValueError(f'{FIELD_LABELS[field]} harus bilangan bulat')
+        if self.peak_15min>self.pedestrians_hour:raise ValueError('Puncak 15 menit tidak boleh melebihi total penyeberang per jam')
+        if self.calibrated and self.speed_kmh is None:raise ValueError('Tanda kalibrasi memerlukan nilai kecepatan')
+        if not self.source.strip() or not self.period.strip():raise ValueError('Sumber dan periode pengamatan wajib diisi')
         return self
 
 class ResetRequest(BaseModel):
@@ -119,8 +158,15 @@ def payload(db,compact=False):
     runs=[{'id':r['id'],'created_at':r['created_at'],'mode':r['mode'],'dataset_hash':r['dataset_hash'], 'stale':r['dataset_hash']!=fingerprint,'result':json.loads(r['result_json'])} for r in rows]
     complete={(r['candidate_id'],r['code']) for r in measures if r['checked']}
     mode=dbs.mode(db)
-    readiness={'measured':len(complete),'expected':len(candidates)*len(criteria), 'complete':len(complete)==len(candidates)*len(criteria), 'experts':len(experts), 'mode':mode,'coordinates_verified':sum(c['coordinate_verified'] for c in candidates),'identities_verified':sum(c['identity_verified'] for c in candidates)}
-    result={'paper':PAPER_TITLE,'mode':mode,'candidates':candidates,'criteria':criteria,'groups':GROUPS,'measurements':measures,'experts':experts,'judgments':judgments,'observations':observations,'runs':runs,'readiness':readiness,'references':REFERENCES,'assumptions':ASSUMPTIONS,'dataset_hash':fingerprint,'app_version':'2.0.0'}
+    judgment_status=[]
+    for e in ordered_experts(db):
+        levels=[level_status(e['judgments'][lev],lev) for lev in LEVELS]
+        judgment_status.append({'expert_id':e['id'],'levels':levels,
+            'complete':all(s['complete'] for s in levels),'consistent':all(s['consistent'] for s in levels)})
+    readiness={'measured':len(complete),'expected':len(candidates)*len(criteria), 'complete':len(complete)==len(candidates)*len(criteria), 'experts':len(experts), 'mode':mode,'coordinates_verified':sum(c['coordinate_verified'] for c in candidates),'identities_verified':sum(c['identity_verified'] for c in candidates),
+               'identities_required':mode=='field','judgments_complete':bool(judgment_status) and all(s['complete'] and s['consistent'] for s in judgment_status),
+               'has_baseline':bool(rows)}
+    result={'paper':PAPER_TITLE,'mode':mode,'candidates':candidates,'criteria':criteria,'groups':GROUPS,'measurements':measures,'experts':experts,'judgments':judgments,'judgment_status':judgment_status,'observations':observations,'runs':runs,'readiness':readiness,'references':REFERENCES,'assumptions':ASSUMPTIONS,'dataset_hash':fingerprint,'app_version':'2.0.0'}
     if not compact:result['audit']=all_rows(db,'audit','id DESC')[:60]
     return result
 
@@ -145,7 +191,7 @@ def workspace():
 
 @app.post('/api/workspace/demo')
 def generate_demo(data:DemoRequest):
-    if os.environ.get('JPO_ENV','development')=='production':fail(403,'Synthetic reset disabled in production')
+    if os.environ.get('JPO_ENV','development')=='production':fail(403,'Skenario sintetis dinonaktifkan pada mode produksi')
     with dbs.connect() as db:
         demo_reset(db,data.seed)
         return payload(db)
@@ -162,7 +208,7 @@ def clear(data:ResetRequest):
 @app.put('/api/candidates/{candidate_id}')
 def update_candidate(candidate_id:str,data:CandidateUpdate):
     with dbs.connect() as db:
-        if not db.execute('SELECT 1 FROM candidates WHERE id=?',(candidate_id,)).fetchone():fail(404,'Candidate not found')
+        if not db.execute('SELECT 1 FROM candidates WHERE id=?',(candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
         db.execute('UPDATE candidates SET label=?,latitude=?,longitude=?,coordinate_source=?,coordinate_verified=?,identity_verified=?,note=?,updated_at=? WHERE id=?',(
             data.label.strip(),data.latitude,data.longitude,(data.coordinate_source or '').strip() or None,int(data.coordinate_verified),int(data.identity_verified),data.note.strip(),dbs.now(),candidate_id))
         dbs.audit(db,'candidate_changed',{'id':candidate_id,'has_verified_coordinate':data.coordinate_verified})
@@ -172,17 +218,19 @@ def update_candidate(candidate_id:str,data:CandidateUpdate):
 def update_measurement(data:MeasurementUpdate):
     val=number(data.value)
     if data.code in ('C4.2','C4.3') and (int(val)!=val or not 1<=val<=5):
-        fail(422,'Ordinal criterion requires integer 1..5')
+        fail(422,'Kriteria ordinal harus bilangan bulat 1 sampai 5')
     if data.code in ('C1.1','C1.3','C1.4','C2.1','C2.2') and int(val)!=val:
-        fail(422,'Count criterion requires a nonnegative whole number')
+        fail(422,'Kriteria hitungan harus bilangan bulat nonnegatif')
     if data.code=='C1.4' and val<1:
-        fail(422,'Lane count must be at least one')
+        fail(422,'Jumlah lajur minimal satu')
     if data.code=='C1.2' and val>250:
-        fail(422,'Vehicle speed above input sanity bound; inspect the unit')
+        fail(422,'Kecepatan melebihi batas wajar (250 km/jam); periksa satuannya')
+    if len(data.source.strip())<4 or len(data.period.strip())<3:
+        fail(422,'Sumber data (minimal 4 karakter) dan periode (minimal 3 karakter) wajib diisi')
     with dbs.connect() as db:
-        if dbs.mode(db)=='synthetic':fail(409,'Synthetic scenario is isolated. Clear workspace before entering field data.')
-        if not db.execute('SELECT 1 FROM candidates WHERE id=?',(data.candidate_id,)).fetchone():fail(404,'Candidate not found')
-        if not db.execute('SELECT 1 FROM criteria WHERE code=?',(data.code,)).fetchone():fail(404,'Criterion not found')
+        if dbs.mode(db)=='synthetic':fail(409,'Skenario simulasi sedang aktif. Kosongkan data sebelum mengisi data lapangan.')
+        if not db.execute('SELECT 1 FROM candidates WHERE id=?',(data.candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
+        if not db.execute('SELECT 1 FROM criteria WHERE code=?',(data.code,)).fetchone():fail(404,'Kriteria tidak ditemukan')
         db.execute('INSERT INTO measurements(candidate_id,code,value,source,period,origin,checked,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(candidate_id,code) DO UPDATE SET value=excluded.value,source=excluded.source,period=excluded.period,origin=excluded.origin,checked=excluded.checked,updated_at=excluded.updated_at',(
             data.candidate_id,data.code,val,data.source.strip(),data.period.strip(),'field',int(data.checked),dbs.now()))
         dbs.set_mode(db,'field')
@@ -192,24 +240,41 @@ def update_measurement(data:MeasurementUpdate):
 @app.post('/api/experts')
 def add_expert(data:ExpertRequest):
     with dbs.connect() as db:
-        if dbs.mode(db)=='synthetic':fail(409,'Clear synthetic scenario before entering field judgments')
-        cur=db.execute('INSERT INTO experts(name,origin) VALUES(?,?)',(data.name.strip(),'field'))
+        if dbs.mode(db)=='synthetic':fail(409,'Skenario simulasi sedang aktif. Kosongkan data sebelum menambah penilai asli.')
+        name=data.name.strip()
+        if len(name)<3:fail(422,'Nama penilai minimal 3 karakter')
+        if db.execute('SELECT 1 FROM experts WHERE lower(name)=lower(?)',(name,)).fetchone():fail(409,'Penilai dengan nama tersebut sudah ada')
+        cur=db.execute('INSERT INTO experts(name,origin) VALUES(?,?)',(name,'field'))
         dbs.set_mode(db,'field');dbs.audit(db,'expert_added',{'id':cur.lastrowid})
+        return payload(db)
+
+@app.delete('/api/experts/{expert_id}')
+def remove_expert(expert_id:int):
+    with dbs.connect() as db:
+        if dbs.mode(db)=='synthetic':fail(409,'Panel simulasi hanya dapat dihapus dengan Kosongkan data')
+        row=db.execute('SELECT name FROM experts WHERE id=?',(expert_id,)).fetchone()
+        if row is None:fail(404,'Penilai tidak ditemukan')
+        db.execute('DELETE FROM judgments WHERE expert_id=?',(expert_id,))
+        db.execute('DELETE FROM experts WHERE id=?',(expert_id,))
+        dbs.audit(db,'expert_removed',{'id':expert_id,'name':row['name']})
         return payload(db)
 
 @app.put('/api/judgments')
 def update_judgments(data:JudgmentBatch):
     with dbs.connect() as db:
-        if dbs.mode(db)=='synthetic':fail(409,'Synthetic scenario is isolated')
-        if not db.execute('SELECT 1 FROM experts WHERE id=?',(data.expert_id,)).fetchone():fail(404,'Expert not found')
+        if dbs.mode(db)=='synthetic':fail(409,'Skenario simulasi sedang aktif; penilaian simulasi tidak dapat diubah')
+        if not db.execute('SELECT 1 FROM experts WHERE id=?',(data.expert_id,)).fetchone():fail(404,'Penilai tidak ditemukan')
         for x in data.pairs:
-            if x.level not in LEVELS:fail(422,'Unknown pairwise matrix')
-            n=5 if x.level=='main' else GROUP_SIZES[int(x.level[-1])]
-            if not (0<=x.i<x.j<n):fail(422,'Pair indices out of range')
+            if x.level not in LEVELS:fail(422,'Matriks perbandingan tidak dikenal')
+            if not (0<=x.i<x.j<level_size(x.level)):fail(422,'Indeks pasangan di luar rentang')
         for x in data.pairs:
-            db.execute('INSERT INTO judgments(expert_id,level,pair_i,pair_j,intensity) VALUES(?,?,?,?,?) ON CONFLICT(expert_id,level,pair_i,pair_j) DO UPDATE SET intensity=excluded.intensity',(
-                data.expert_id,x.level,x.i,x.j,x.intensity))
-        dbs.audit(db,'judgments_updated',{'expert_id':data.expert_id,'count':len(data.pairs)})
+            if x.intensity is None:
+                db.execute('DELETE FROM judgments WHERE expert_id=? AND level=? AND pair_i=? AND pair_j=?',(data.expert_id,x.level,x.i,x.j))
+            else:
+                db.execute('INSERT INTO judgments(expert_id,level,pair_i,pair_j,intensity) VALUES(?,?,?,?,?) ON CONFLICT(expert_id,level,pair_i,pair_j) DO UPDATE SET intensity=excluded.intensity',(
+                    data.expert_id,x.level,x.i,x.j,x.intensity))
+        dbs.audit(db,'judgments_updated',{'expert_id':data.expert_id,'count':sum(x.intensity is not None for x in data.pairs),
+                                          'cleared':sum(x.intensity is None for x in data.pairs)})
         return payload(db)
 
 def ordered_experts(db):
@@ -227,11 +292,16 @@ def compute_rankings():
         c=all_rows(db,'candidates','id');criteria=all_rows(db,'criteria','group_index,code')
         measurements=all_rows(db,'measurements','candidate_id,code')
         values={(r['candidate_id'],r['code']):r for r in measurements if r['checked']}
+        if dbs.mode(db) not in ('synthetic','field'):fail(422,'Belum ada data. Mulai simulasi atau isi data penelitian terlebih dahulu.')
         missing=[f"{x['id']}/{cr['code']}" for x in c for cr in criteria if (x['id'],cr['code']) not in values]
-        if missing:fail(422,{'message':'Incomplete verified matrix','missing_count':len(missing),'first_missing':missing[:8]})
-        if dbs.mode(db)=='field' and any(not x['identity_verified'] for x in c):fail(422,'Confirm all four candidate identities before using field data')
-        if dbs.mode(db) not in ('synthetic','field'):fail(422,'No valid data loaded')
+        if missing:
+            more=f' dan {len(missing)-8} lainnya' if len(missing)>8 else ''
+            fail(422,f"Data belum lengkap: {len(missing)} dari {len(c)*len(criteria)} nilai belum diisi atau belum ditandai diperiksa ({', '.join(missing[:8])}{more}).")
+        if dbs.mode(db)=='field':
+            pending=[x['id'] for x in c if not x['identity_verified']]
+            if pending:fail(422,f"Konfirmasi identitas kandidat {', '.join(pending)} terlebih dahulu (Ikhtisar lokasi → ✎ → Nama dan definisi titik sudah dikonfirmasi tim).")
         experts=ordered_experts(db)
+        ids=[x['id'] for x in c]
         try:
             weights=calculate_weights(experts)
             matrix=[[values[x['id'],cr['code']]['value'] for cr in criteria] for x in c]
@@ -239,10 +309,35 @@ def compute_rankings():
             rank=topsis(matrix,weights['weights'],directions)
             comparison=topsis(matrix,weights['crisp_weights'],directions)
             sens=sensitivity(matrix,weights['weights'],directions)
+            loo=leave_one_out(matrix,weights['weights'],directions)
         except (ValueError,OverflowError,ZeroDivisionError) as exc:fail(422,str(exc))
-        ids=[x['id'] for x in c]
         for rs in (rank,comparison):
             for record in rs['ranked']:record['candidate_id']=ids[record['candidate_index']]
+        for s in sens:
+            s['leader_id']=ids[s['leader_index']];s['order_ids']=[ids[i] for i in s['order']]
+        for item in loo:
+            item['removed_id']=ids[item['removed_index']];item['order_ids']=[ids[i] for i in item['order']]
+            item['reversal_ids']=[[ids[a],ids[b]] for a,b in item['reversals']]
+        feasibility=[]
+        for x in c:
+            reasons=[text for code,rule,text in FEASIBILITY_RULES if rule(values[x['id'],code]['value'])]
+            if reasons:feasibility.append({'candidate_id':x['id'],'reasons':reasons})
+        # Validation step (paper IV.E): compare with the previous ranking of the same workspace.
+        previous=db.execute('SELECT id,result_json FROM runs WHERE mode=? ORDER BY id DESC LIMIT 1',(dbs.mode(db),)).fetchone()
+        change=None
+        if previous:
+            old={r['candidate_id']:r for r in json.loads(previous['result_json'])['topsis']['ranked']}
+            if set(old)==set(ids):
+                new_pos={r['candidate_id']:p+1 for p,r in enumerate(rank['ranked'])}
+                old_pos={r['candidate_id']:p+1 for p,r in enumerate(sorted(old.values(),key=lambda r:(r['rank'],r['candidate_index'])))}
+                rows=[{'candidate_id':r['candidate_id'],'previous_rank':old[r['candidate_id']]['rank'],'rank':r['rank'],
+                       'rank_change':old[r['candidate_id']]['rank']-r['rank'],'previous_score':old[r['candidate_id']]['score'],
+                       'score_change':r['score']-old[r['candidate_id']]['score']} for r in rank['ranked']]
+                leader_changed=rank['ranked'][0]['candidate_id']!=min(old.values(),key=lambda r:(r['rank'],r['candidate_index']))['candidate_id']
+                max_shift=max(abs(r['rank_change']) for r in rows)
+                change={'previous_run_id':previous['id'],'rows':rows,'spearman':spearman(old_pos,new_pos),
+                        'leader_changed':leader_changed,'max_rank_shift':max_shift,
+                        'stable':not leader_changed and max_shift<=1}
         # Observation periods across alternatives must be examined, particularly
         # after asynchronous IoT updates. The research protocol requires
         # matched sampling windows before an engineering interpretation.
@@ -252,6 +347,8 @@ def compute_rankings():
             if len(periods)>1:
                 period_warnings.append({'criterion':cr['code'],'distinct_periods':sorted(periods)})
         result={'weights':weights,'topsis':rank,'ahp_comparison':comparison,'sensitivity':sens,
+                'leave_one_out':loo,'feasibility_flags':feasibility,'comparison_with_previous':change,
+                'decision_matrix':{'candidates':ids,'criteria':[cr['code'] for cr in criteria],'values':matrix},
                 'data_quality':{'period_warnings':period_warnings,'comparable_periods':not bool(period_warnings)},
                 'type':'SIMULATION' if dbs.mode(db)=='synthetic' else 'FIELD_UNVALIDATED',
                 'disclaimer':'Prioritas kajian lanjutan, bukan rekomendasi konstruksi',
@@ -265,12 +362,13 @@ def compute_rankings():
 @app.post('/api/observations')
 def observe(data:ObservationInput):
     with dbs.connect() as db:
-        if not db.execute('SELECT 1 FROM candidates WHERE id=?',(data.candidate_id,)).fetchone():fail(404,'Candidate not found')
+        if not db.execute('SELECT 1 FROM candidates WHERE id=?',(data.candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
         mode=dbs.mode(db)
-        if mode not in ('field','synthetic'):fail(409,'Enter baseline data first')
-        current_hash=dataset_fingerprint(db)
-        if not db.execute('SELECT 1 FROM runs WHERE dataset_hash=? ORDER BY id DESC LIMIT 1',(current_hash,)).fetchone():
-            fail(409,'Generate a baseline ranking for the current data before observations')
+        if mode not in ('field','synthetic'):fail(409,'Isi data awal terlebih dahulu')
+        # A baseline ranking of this workspace must exist (paper IV.E: IoT validates an
+        # existing ranking). Several observations may be recorded before re-ranking.
+        if not db.execute('SELECT 1 FROM runs WHERE mode=? LIMIT 1',(mode,)).fetchone():
+            fail(409,'Hitung peringkat awal (baseline) di Pemeringkatan sebelum mencatat observasi')
         cur=db.execute('INSERT INTO observations(candidate_id,pedestrians_hour,peak_15min,vehicles_hour,speed_kmh,calibrated,source,period,origin,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(
             data.candidate_id,data.pedestrians_hour,data.peak_15min,data.vehicles_hour,data.speed_kmh,int(data.calibrated),data.source.strip(),data.period.strip(),'synthetic' if mode=='synthetic' else 'field',dbs.now()))
         dbs.audit(db,'observation_recorded',{'id':cur.lastrowid,'origin':mode})
@@ -280,8 +378,9 @@ def observe(data:ObservationInput):
 def apply_observation(observation_id:int):
     with dbs.connect() as db:
         obs=db.execute('SELECT * FROM observations WHERE id=?',(observation_id,)).fetchone()
-        if obs is None:fail(404,'Observation not found')
-        if obs['applied']:fail(409,'Observation already applied')
+        if obs is None:fail(404,'Observasi tidak ditemukan')
+        if obs['applied']:fail(409,'Observasi ini sudah diterapkan')
+        if obs['origin']!=('synthetic' if dbs.mode(db)=='synthetic' else 'field'):fail(409,'Observasi berasal dari workspace lain')
         origin=obs['origin']
         updates=[('C1.3',obs['vehicles_hour']),('C2.1',obs['pedestrians_hour']),('C2.2',obs['peak_15min'])]
         if obs['calibrated'] and obs['speed_kmh'] is not None:updates.append(('C1.2',obs['speed_kmh']))

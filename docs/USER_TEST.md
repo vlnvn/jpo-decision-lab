@@ -43,7 +43,7 @@ Hati-hati: **Mulai simulasi** mengganti isi workspace, sedangkan **Kosongkan dat
    | Periode | `Simulasi satu jam, skenario berbeda` |
 
 3. Klik **Simpan observasi**, kemudian **Terapkan** pada catatan yang muncul.
-4. Kembali ke **Pemeringkatan**. Hasil lama harus ditandai **tidak mutakhir**. Klik **Jalankan perhitungan** lagi.
+4. Kembali ke **Pemeringkatan**. Hasil lama harus ditandai **tidak mutakhir**. Klik **Jalankan perhitungan** lagi. Panel **Validasi: sebelum vs sesudah** menampilkan peringkat awal, peringkat baru, perubahan posisi, Δ skor, dan Spearman ρ.
 5. Buka **Riwayat & sumber** dan lihat urutan tindakan. Unduh JSON bila ingin menyimpan data simulasi.
 
 **Hasil yang diharapkan:** C1.3, C2.1, C2.2 untuk A1 diperbarui, run sebelumnya ditandai *stale*, kemudian run baru tersimpan. Posisi peringkat dapat berubah atau tetap; angka tidak boleh dikarang demi memperlihatkan perpindahan urutan.

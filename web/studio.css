@@ -555,3 +555,29 @@ h2 { font-weight:690; }
   .observation-table-scroll td:last-child { padding-top:5px; }
   .observation-table-scroll .empty-panel:before { content:none; }
 }
+
+/* Review workflow: expert matrix status, readiness, before/after validation */
+.pill.ok { border-color:#cfe6d6; background:#eef8f1; color:#25683f; }
+.pill.warn { border-color:#f0d2c2; background:#fff3ec; color:#a2492a; }
+.status-table { min-width:760px; }
+.status-table td, .status-table th { vertical-align:middle; }
+.matrix-link { all:unset; cursor:pointer; display:inline-flex; padding:4px 6px; border-radius:6px; border:1px solid transparent; }
+.matrix-link:hover, .matrix-link:focus-visible { border-color:#c9d6ec; background:#f3f7ff; }
+.matrix-link.current { border-color:#2d5fa4; }
+.matrix-state { font:600 12px/1.3 var(--mono); white-space:nowrap; }
+.matrix-state.ok { color:#25683f; }
+.matrix-state.bad { color:#a2492a; }
+.matrix-state.missing { color:#7a8597; }
+.readiness { margin-bottom:17px; }
+.readiness-list { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.readiness-list li { display:flex; align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--line); }
+.readiness-list li:first-child { border-top:0; }
+.readiness-list li > span:nth-child(2) { flex:1; display:flex; flex-direction:column; }
+.readiness-list small { color:var(--muted); }
+.readiness-mark { width:22px; height:22px; border-radius:50%; display:inline-grid; place-items:center; font-weight:700; flex:none; }
+.readiness-list li.ok .readiness-mark { background:#eef8f1; color:#25683f; }
+.readiness-list li.todo .readiness-mark { background:#fff3ec; color:#a2492a; }
+.comparison-panel { margin-bottom:17px; }
+.comparison-table td.up { color:#25683f; font-weight:600; }
+.comparison-table td.down { color:#a2492a; font-weight:600; }
+.flag-banner { border-color:#f0d2c2; background:#fff8f3; }
