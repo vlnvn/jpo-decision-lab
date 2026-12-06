@@ -7,7 +7,7 @@ A decision-support system for prioritizing pedestrian overpass (*Jembatan Penyeb
 [![SQLite](https://img.shields.io/badge/SQLite-Storage-003B57?logo=sqlite&logoColor=white)](https://sqlite.org/)
 [![Validation](https://github.com/vlnvn/jpo-decision-lab/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vlnvn/jpo-decision-lab/actions/workflows/ci.yml?query=branch%3Amain)
 
-[Live demo](https://jpo-decision-lab-zeta.vercel.app/) · [API documentation](https://jpo-decision-lab-zeta.vercel.app/api/docs) · [Production source](https://github.com/vlnvn/jpo-decision-lab/tree/main) · [Regression results](https://github.com/vlnvn/jpo-decision-lab/actions/runs/47672007698)
+[Live demo](https://jpo-decision-lab-zeta.vercel.app/) · [API documentation](https://jpo-decision-lab-zeta.vercel.app/api/docs) · [Production source](https://github.com/vlnvn/jpo-decision-lab/tree/main) · [Regression results](https://github.com/vlnvn/jpo-decision-lab/actions/runs/47673286278)
 
 ## Overview
 
@@ -88,6 +88,13 @@ This branch is the self-contained local edition. The application is organized in
 
 The [main branch](https://github.com/vlnvn/jpo-decision-lab/tree/main) retains the deployment configuration, tests, documentation, and separate geographic asset. It is the source for the hosted demo.
 
+
+### Navigating the code
+
+The source uses numbered, collapsible regions. In VS Code, open either source file and use **Fold All** (`Ctrl+K, Ctrl+0`) or search for a section name or function. Expand the section with the gutter arrow. Backend regions follow the research model, mathematics, storage, then API operations. Frontend regions separate markup, styling, API requests, screens, maps, forms, and events. Follow `onAction` → `mutate` → `compute_rankings` → `calculate_weights` → `topsis` to trace a ranking request.
+
+Spearman correlation uses Python's standard-library `statistics.correlation` on average ranks. Fuzzy AHP and TOPSIS remain implemented explicitly so their equations can be inspected. No new dependencies are required.
+
 ### Decision model
 
 The implemented pipeline uses Saaty's pairwise comparison scale, triangular fuzzy numbers, and Buckley's fuzzy geometric mean. Complete individual judgment matrices are accepted when their modal crisp consistency ratio is at most 0.10 (within numerical tolerance). Expert judgments are aggregated with equal contribution. Centroid defuzzification and normalization yield local weights; multiplying local weights by parent-group weights yields the global weights.
@@ -108,7 +115,7 @@ For detailed method choices and geographic provenance, see the production branch
 
 ## Validation and limitations
 
-The local edition's exact source files passed 86 regression tests in the [validation run](https://github.com/vlnvn/jpo-decision-lab/actions/runs/47672007698), including mathematical cases, API and transaction tests, PostgreSQL integration, browser interactions, responsive layouts, and embedded GeoJSON equivalence. Tests are maintained outside this minimal branch.
+The regression suite covers 86 tests in the [validation run](https://github.com/vlnvn/jpo-decision-lab/actions/runs/47673286278), including mathematical cases, API and transaction tests, PostgreSQL integration, browser interactions, responsive layouts, and embedded GeoJSON equivalence. Tests are maintained outside this minimal branch.
 
 - Passing software tests does not establish empirical accuracy. Field measurements and independent expert review are still required.
 - The generalized HDX/BPS 2020 boundary and reference landmarks are not legal survey boundaries or verified crossing sites.
