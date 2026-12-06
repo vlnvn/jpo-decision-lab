@@ -8,7 +8,7 @@ A local research application for comparing **priority for further JPO feasibilit
 
 - **Web UI:** HTML, CSS, JavaScript; API-backed rather than hardcoded arrays of survey values.
 - **API:** FastAPI (Python), input validation with Pydantic.
-- **Database:** SQLite, persistent between browser sessions, with WAL journaling.
+- **Database:** local SQLite with WAL, or PostgreSQL via `JPO_DATABASE_URL` for durable external storage.
 - **Decision engine:** Python implementation of hierarchical Fuzzy AHP (Buckley geometric mean), conventional AHP comparison, TOPSIS, and ±10% weight sensitivity.
 - **Map:** Leaflet 1.9.4 + MapLibre GL Leaflet. The default street basemap is OpenFreeMap Positron vector tiles (no API key); the Jalan tab uses OpenStreetMap raster tiles, also as fallback if vector rendering fails. A locally sourced GeoJSON outlines Jatinangor; everything outside is muted. When external map services are unreachable, only the source-derived boundary preview is shown, explicitly without fabricated roads. Four source-attributed **landmark reference markers** appear for orientation; distinct surveyed JPO markers require a user-confirmed coordinate with source. See [geographic provenance](docs/GEO_SOURCE.md).
 - **Tests:** API, mathematical cases, provenance, simulation isolation, and responsive UI (320–2560 px).
@@ -86,7 +86,7 @@ CI runs the same domain/API tests and browser checks. On a machine where Chromiu
 | Path | Responsibility |
 | --- | --- |
 | `server/catalog.py` | Paper-derived, versioned criteria and candidate seed definitions |
-| `server/database.py` | SQLite schema, connections, audit history |
+| `server/database.py` | Transactional SQLite / PostgreSQL storage and audit history |
 | `server/mcdm.py` | Numerically tested Fuzzy AHP, AHP, TOPSIS, sensitivity |
 | `server/demo.py` | Deterministic synthetic scenario and its explicit assumptions |
 | `server/app.py` | API endpoints, input gates, snapshot staleness |
@@ -119,3 +119,9 @@ The application also has **Unduh CSV pengukuran**, which exports current SQLite 
 Use **Kelola kandidat** on the overview to add or remove alternatives. IDs are persistent; removing an alternative deletes its associated measurements and observations but retains past ranking snapshots (now stale). Use **Kelola kriteria** on Data penelitian before collecting measurements or expert judgments; export and clear the workspace before structural changes. Each of the five paper groups requires 1–9 active subcriteria because the documented Saaty RI table covers matrices up to size nine. The paper catalog can be restored. Custom definitions change the research model and require supervisor approval.
 
 Use **Impor CSV** on Data penelitian or POST /api/import/measurements.csv with a JSON body containing csv_text and confirm=IMPORT_FIELD_MEASUREMENTS. Required columns: candidate_id, criterion_code, value, origin, checked, source, period. Only origin=field is accepted; checked must be 0 or 1, but imported values always enter as unchecked drafts. Existing pairs are updated atomically; malformed, duplicate, unknown or invalid rows abort the complete import. No empirical validation is implied by import or a checked flag.
+
+## Persistent storage on a server
+
+On Vercel, set the server-only environment variable `JPO_DATABASE_URL` to a PostgreSQL connection string (use a dedicated database and TLS according to the provider). Redeploy after configuring the variable. The same schema initializes automatically; the health endpoint reports storage=postgresql and persistent=true. Existing local SQLite data does not migrate automatically; export and verify it before replacing storage. Back up the dedicated database independently.
+
+Without this variable, the Vercel entrypoint remains an explicitly labelled temporary demonstration: SQLite under /tmp is not durable across instances. The UI warns users, and /api/health reports storage=ephemeral and persistent=false. No persistent database service is provisioned by the repository itself. Do not connect valuable or confidential research data to a publicly accessible deployment until the authentication and access-control gaps in SECURITY.md are resolved. Local use requires no external database.

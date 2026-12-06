@@ -36,7 +36,8 @@ def demo_reset(db,seed:int):
     db.execute("UPDATE candidates SET label=? WHERE id='A4'",(CANDIDATES[3][1],))
     for id,name in CANDIDATES[:3]:
         db.execute("UPDATE candidates SET label=? WHERE id=?",(name,id))
-    for cid, in db.execute('SELECT id FROM candidates ORDER BY id').fetchall():
+    for candidate in db.execute('SELECT id FROM candidates ORDER BY id').fetchall():
+        cid=candidate['id']
         pedestrian_hour=None
         for code,_,label,_,_,_ in CRITERIA:
             low,high,reason=ASSUMPTIONS[code]

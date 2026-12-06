@@ -205,12 +205,12 @@ def payload(db,compact=False):
     readiness={'measured':len(complete),'expected':len(candidates)*len(criteria), 'complete':len(complete)==len(candidates)*len(criteria), 'experts':len(experts), 'mode':mode,'coordinates_verified':sum(c['coordinate_verified'] for c in candidates),'identities_verified':sum(c['identity_verified'] for c in candidates),
                'identities_required':mode=='field','judgments_complete':bool(judgment_status) and all(s['complete'] and s['consistent'] for s in judgment_status),
                'has_baseline':bool(rows)}
-    result={'paper':PAPER_TITLE,'mode':mode,'candidates':candidates,'criteria':criteria,'paper_criteria':[dict(zip(('code','group_index','label','direction','unit','definition'),row)) for row in CRITERIA],'groups':GROUPS,'measurements':measures,'experts':experts,'judgments':judgments,'judgment_status':judgment_status,'observations':observations,'runs':runs,'readiness':readiness,'references':REFERENCES,'assumptions':ASSUMPTIONS,'dataset_hash':fingerprint,'app_version':'2.0.0'}
+    result={'paper':PAPER_TITLE,'storage':dbs.storage_mode(),'mode':mode,'candidates':candidates,'criteria':criteria,'paper_criteria':[dict(zip(('code','group_index','label','direction','unit','definition'),row)) for row in CRITERIA],'groups':GROUPS,'measurements':measures,'experts':experts,'judgments':judgments,'judgment_status':judgment_status,'observations':observations,'runs':runs,'readiness':readiness,'references':REFERENCES,'assumptions':ASSUMPTIONS,'dataset_hash':fingerprint,'app_version':'2.0.0'}
     if not compact:result['audit']=all_rows(db,'audit','id DESC')[:60]
     return result
 
 @app.get('/api/health')
-def health():return {'service':'jpo-decision-lab','status':'ok','version':'2.0.0'}
+def health():return {'service':'jpo-decision-lab','status':'ok','version':'2.0.0','storage':dbs.storage_mode(),'persistent':dbs.storage_mode()!='ephemeral'}
 
 @app.get('/api/geography/jatinangor')
 def jatinangor_boundary():
@@ -241,7 +241,7 @@ def clear(data:ResetRequest):
     with dbs.connect() as db:
         for table in ('observations','runs','judgments','experts','measurements'):
             db.execute(f'DELETE FROM {table}')
-        db.execute('UPDATE candidates SET latitude=NULL,longitude=NULL,coordinate_source=NULL,coordinate_verified=0,identity_verified=0,note="",updated_at=?',(dbs.now(),))
+        db.execute("UPDATE candidates SET latitude=NULL,longitude=NULL,coordinate_source=NULL,coordinate_verified=0,identity_verified=0,note='',updated_at=?",(dbs.now(),))
         dbs.set_mode(db,'empty');dbs.audit(db,'workspace_cleared',{'origin':'user'})
         return payload(db)
 

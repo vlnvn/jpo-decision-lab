@@ -1,4 +1,4 @@
-"""SQLite storage. Transactions are short; only locally bound demo server is supported."""
+"""Transactional storage: local SQLite or explicitly configured PostgreSQL."""
 from __future__ import annotations
 import json
 import os
@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from .catalog import CANDIDATES, CRITERIA
+from .postgres import Connection as PostgresConnection, schema_for_postgres
 
 PROJECT_ROOT=Path(__file__).resolve().parents[1]
 DB_PATH=Path(os.environ.get("JPO_DATABASE", str(PROJECT_ROOT/"data"/"jpo.sqlite3")))
@@ -14,15 +15,34 @@ DB_PATH=Path(os.environ.get("JPO_DATABASE", str(PROJECT_ROOT/"data"/"jpo.sqlite3
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
+def storage_mode():
+    if os.environ.get('JPO_DATABASE_URL','').strip():
+        return 'postgresql'
+    if os.environ.get('VERCEL') or os.environ.get('JPO_EPHEMERAL_STORAGE')=='1':
+        return 'ephemeral'
+    return 'sqlite'
+
 @contextmanager
 def connect():
+    dsn=os.environ.get('JPO_DATABASE_URL','').strip()
+    if dsn:
+        import psycopg
+        from psycopg.rows import dict_row
+        # Single study workspace: serialize transactions (including reads used
+        # for snapshots) across server instances; this is not user isolation.
+        with psycopg.connect(dsn,row_factory=dict_row,connect_timeout=10) as connection:
+            connection.execute("SET LOCAL lock_timeout = '10s'")
+            connection.execute('SELECT pg_advisory_xact_lock(724601031521)')
+            yield PostgresConnection(connection)
+        return
     DB_PATH.parent.mkdir(parents=True,exist_ok=True)
     db=sqlite3.connect(DB_PATH,timeout=10)
     db.row_factory=sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
-    db.execute("PRAGMA busy_timeout=10000")
-    db.execute("PRAGMA journal_mode=WAL")
     try:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("BEGIN IMMEDIATE")
         yield db
         db.commit()
     except Exception:
@@ -79,7 +99,9 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 def initialize():
     with connect() as db:
-        db.executescript(SCHEMA)
+        schema=schema_for_postgres(SCHEMA) if storage_mode()=='postgresql' else SCHEMA
+        for statement in schema.split(';'):
+            if statement.strip():db.execute(statement)
         if not db.execute("SELECT 1 FROM settings WHERE key='catalog_initialized'").fetchone():
             for id,label in CANDIDATES:
                 db.execute("INSERT OR IGNORE INTO candidates(id,label,updated_at) VALUES(?,?,?)",(id,label,now()))

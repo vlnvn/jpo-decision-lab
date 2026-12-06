@@ -1,8 +1,9 @@
-"""Vercel entrypoint. The deployment filesystem is read-only except /tmp,
-so the SQLite workspace lives there and is reset whenever an instance cold-starts."""
+"""Vercel entrypoint. Prefer external PostgreSQL; temporary storage is demo-only."""
 import os
 
-os.environ.setdefault("JPO_DATABASE", "/tmp/jpo.sqlite3")
+if not os.environ.get("JPO_DATABASE_URL", "").strip():
+    os.environ["JPO_EPHEMERAL_STORAGE"] = "1"
+    os.environ.setdefault("JPO_DATABASE", "/tmp/jpo.sqlite3")
 
 from server import database as dbs  # noqa: E402
 from server.app import app  # noqa: E402,F401

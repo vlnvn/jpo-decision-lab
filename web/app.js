@@ -79,6 +79,7 @@
         let text = mode() === 'synthetic' ? 'Nilai lokasi dan bobot pakar dibuat untuk menguji aplikasi, bukan hasil survei Jatinangor.' :
             mode() === 'field' ? 'Input berasal dari pengguna; kelayakan teknis dan verifikasi oleh ahli belum dilakukan.' :
                 'Belum ada pengukuran. Buat skenario uji atau mulai mengisi data lapangan.';
+        if(state.storage==='ephemeral')text+=' Penyimpanan demo sementara; data dapat hilang saat instance diganti. Unduh ekspor sebelum menutup sesi.';
         return `<div class="mode-banner ${mode() === 'field' ? 'field' : mode() === 'empty' ? 'empty' : ''}" role="note"><div><b>${mode() === 'synthetic' ? 'Skenario pengujian aktif' : mode() === 'field' ? 'Data penelitian aktif' : 'Data belum diisi'}</b><span>${text}</span></div></div>`;
     }
     function metrics() {
