@@ -42,7 +42,7 @@ def demo_reset(db,seed:int):
             low,high,reason=ASSUMPTIONS[code]
             val=rng.uniform(low,high)
             if code=="C2.1":pedestrian_hour=round(val)
-            if code=="C2.2": val=min(val, int(pedestrian_hour*.65))
+            if code=="C2.2": val=max((pedestrian_hour+3)//4, min(val, int(pedestrian_hour*.65)))
             if code in INTEGER_CODES:val=round(val)
             if code in ("C5.1","C5.3"):val=round(val/1e7)*1e7
             else:val=round(val,2)

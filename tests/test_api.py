@@ -112,7 +112,7 @@ def test_count_domain_and_period_warning(client):
     demo(client)
     before=rank(client)
     assert before['runs'][0]['result']['data_quality']['comparable_periods']
-    inp={'candidate_id':'A1','pedestrians_hour':218,'peak_15min':42,'vehicles_hour':1089,'calibrated':False,'source':'Skenario inspeksi baru bukan survei','period':'Pengamatan hanya lokasi A1'}
+    inp={'candidate_id':'A1','pedestrians_hour':218,'peak_15min':55,'vehicles_hour':1089,'calibrated':False,'source':'Skenario inspeksi baru bukan survei','period':'Pengamatan hanya lokasi A1'}
     o=client.post('/api/observations',json=inp).json()['observations'][0]
     assert client.post(f"/api/observations/{o['id']}/apply",json={}).status_code==200
     a=rank(client)
@@ -230,3 +230,17 @@ def test_landmark_reference_is_not_misrepresented_as_crossing_or_itb_gate(client
     assert 'Gerbang' not in itb['label']
     assert 'Koordinat umum' in itb['method']
     assert 'bukan titik gerbang' in itb['precision']
+
+def test_peak_consistency_and_boundary(client):
+    data=demo(client)
+    for candidate in data['candidates']:
+        vals={r['code']:r['value'] for r in data['measurements'] if r['candidate_id']==candidate['id']}
+        assert vals['C2.1']/4<=vals['C2.2']<=vals['C2.1']
+    rank(client)
+    bad={'candidate_id':'A2','pedestrians_hour':272,'peak_15min':26,'vehicles_hour':100,'source':'Fixture uji','period':'Satu jam'}
+    assert client.post('/api/observations',json=bad).status_code==422
+    point={'label':'Titik uji','latitude':0,'longitude':0,'coordinate_source':'Fixture GPS','coordinate_verified':True}
+    assert client.put('/api/candidates/A1',json=point).status_code==422
+    ref=client.get('/api/geography/jatinangor').json()['reference_areas'][0]
+    point.update(latitude=ref['latitude'],longitude=ref['longitude'])
+    assert client.put('/api/candidates/A1',json=point).status_code==200

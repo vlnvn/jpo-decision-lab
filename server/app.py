@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from . import database as dbs
 from .catalog import GROUPS,REFERENCES,PAPER_TITLE,CRITERIA,REFERENCE_AREAS
 from .demo import demo_reset,ASSUMPTIONS
+from .geography import covers as district_covers
 from .mcdm import (calculate_weights,topsis,sensitivity,leave_one_out,spearman,level_status,
                    ModelError,LEVELS,LEVEL_NAMES,level_size)
 
@@ -81,6 +82,7 @@ class CandidateUpdate(BaseModel):
         if (self.latitude is None)!=(self.longitude is None):raise ValueError('Lintang dan bujur harus diisi bersamaan')
         if self.latitude is not None and not (-90<=self.latitude<=90 and -180<=self.longitude<=180):raise ValueError('Koordinat di luar rentang')
         if self.coordinate_verified and (self.latitude is None or not (self.coordinate_source or '').strip()):raise ValueError('Verifikasi koordinat memerlukan lintang, bujur, dan sumber koordinat')
+        if self.coordinate_verified and not district_covers(self.latitude,self.longitude):raise ValueError('Titik terverifikasi harus berada di dalam batas visual Jatinangor')
         if not self.label.strip() or len(self.label.strip())<3:raise ValueError('Nama titik minimal 3 karakter')
         return self
 
@@ -128,6 +130,7 @@ class ObservationInput(BaseModel):
         for field in ('pedestrians_hour','peak_15min','vehicles_hour'):
             if getattr(self,field)!=int(getattr(self,field)):raise ValueError(f'{FIELD_LABELS[field]} harus bilangan bulat')
         if self.peak_15min>self.pedestrians_hour:raise ValueError('Puncak 15 menit tidak boleh melebihi total penyeberang per jam')
+        if self.peak_15min*4<self.pedestrians_hour:raise ValueError('Puncak 15 menit minimal seperempat total penyeberang per jam (jendela yang sama)')
         if self.calibrated and self.speed_kmh is None:raise ValueError('Tanda kalibrasi memerlukan nilai kecepatan')
         if not self.source.strip() or not self.period.strip():raise ValueError('Sumber dan periode pengamatan wajib diisi')
         return self
@@ -300,6 +303,12 @@ def compute_rankings():
         if dbs.mode(db)=='field':
             pending=[x['id'] for x in c if not x['identity_verified']]
             if pending:fail(422,f"Konfirmasi identitas kandidat {', '.join(pending)} terlebih dahulu (Ikhtisar lokasi → ✎ → Nama dan definisi titik sudah dikonfirmasi tim).")
+        for x in c:
+            hourly=values.get((x['id'],'C2.1'))
+            peak=values.get((x['id'],'C2.2'))
+            if hourly and peak and hourly['period'].strip()==peak['period'].strip():
+                if not hourly['value']/4<=peak['value']<=hourly['value']:
+                    fail(422,f"{x['id']}: C2.2 harus antara seperempat dan total C2.1 pada periode yang sama. Perbarui data atau buat ulang simulasi.")
         experts=ordered_experts(db)
         ids=[x['id'] for x in c]
         try:
@@ -328,12 +337,12 @@ def compute_rankings():
         if previous:
             old={r['candidate_id']:r for r in json.loads(previous['result_json'])['topsis']['ranked']}
             if set(old)==set(ids):
-                new_pos={r['candidate_id']:p+1 for p,r in enumerate(rank['ranked'])}
-                old_pos={r['candidate_id']:p+1 for p,r in enumerate(sorted(old.values(),key=lambda r:(r['rank'],r['candidate_index'])))}
+                new_pos={r['candidate_id']:r['rank'] for r in rank['ranked']}
+                old_pos={r['candidate_id']:r['rank'] for r in old.values()}
                 rows=[{'candidate_id':r['candidate_id'],'previous_rank':old[r['candidate_id']]['rank'],'rank':r['rank'],
                        'rank_change':old[r['candidate_id']]['rank']-r['rank'],'previous_score':old[r['candidate_id']]['score'],
                        'score_change':r['score']-old[r['candidate_id']]['score']} for r in rank['ranked']]
-                leader_changed=rank['ranked'][0]['candidate_id']!=min(old.values(),key=lambda r:(r['rank'],r['candidate_index']))['candidate_id']
+                leader_changed={k for k,v in new_pos.items() if v==1}!={k for k,v in old_pos.items() if v==1}
                 max_shift=max(abs(r['rank_change']) for r in rows)
                 change={'previous_run_id':previous['id'],'rows':rows,'spearman':spearman(old_pos,new_pos),
                         'leader_changed':leader_changed,'max_rank_shift':max_shift,
@@ -381,6 +390,7 @@ def apply_observation(observation_id:int):
         if obs is None:fail(404,'Observasi tidak ditemukan')
         if obs['applied']:fail(409,'Observasi ini sudah diterapkan')
         if obs['origin']!=('synthetic' if dbs.mode(db)=='synthetic' else 'field'):fail(409,'Observasi berasal dari workspace lain')
+        if not obs['pedestrians_hour']/4<=obs['peak_15min']<=obs['pedestrians_hour']:fail(422,'Observasi lama tidak konsisten; catat ulang dengan jendela waktu yang sama')
         origin=obs['origin']
         updates=[('C1.3',obs['vehicles_hour']),('C2.1',obs['pedestrians_hour']),('C2.2',obs['peak_15min'])]
         if obs['calibrated'] and obs['speed_kmh'] is not None:updates.append(('C1.2',obs['speed_kmh']))

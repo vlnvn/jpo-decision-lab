@@ -23,7 +23,7 @@ The generator therefore uses a **research-informed scenario**, not statistical e
 | C1.3 | 450–1,900 vehicles/hour | Pure assumption; no field count |
 | C1.4 | 2–6 lanes | Pure illustrative geometry |
 | C2.1 | 80–550 people/hour | Assumed pedestrian demand, not a survey |
-| C2.2 | 25–145 people/15 min, capped at 65% of same-hour total | Internal time-window consistency only |
+| C2.2 | 25–145 people/15 min before adjustment; constrained to ceil(hourly total/4) through floor(65% of hourly total) | Internal time-window consistency only |
 | C3.1 | 80–650 m | Illustrative network distance; no route GIS measurement |
 | C3.2 | 35–510 m | Illustrative transit walking distance |
 | C4.1 | 65–460 m² | Illustrative effective available area; no cadastral verification |
@@ -35,7 +35,7 @@ The generator therefore uses a **research-informed scenario**, not statistical e
 
 ## How the generator works
 
-`server/demo.py` uses `random.Random(seed)` with a seed supplied by the user (default 202611), draws independently from the declared intervals, rounds count and ordinal fields, ensures C2.2 does not exceed a plausible share of the same-hour C2.1 count, and records the assumptions in each measurement's source field. It does **not** assign allegedly higher volumes to Unpad, Ciseke or ITB based on unsupported impressions.
+`server/demo.py` uses `random.Random(seed)` with a seed supplied by the user (default 202611), draws independently from the declared intervals, rounds count and ordinal fields, ensures C2.2 lies between ceil(C2.1/4) (the mathematical minimum peak across four quarters) and floor(0.65 × C2.1) (a synthetic scenario assumption, not a field validation rule), and records the assumptions in each measurement's source field. It does **not** assign allegedly higher volumes to Unpad, Ciseke or ITB based on unsupported impressions.
 
 For a mathematical end-to-end example, the generator adds one **synthetic** panel of perfectly consistent pairwise comparisons (ratios from a small integer vector). This is not elicitation from an actual transport specialist. The mode, source, and run type are saved to SQLite and remain visible in the UI/JSON export. A fresh synthetic load replaces prior data, so export before reseeding.
 

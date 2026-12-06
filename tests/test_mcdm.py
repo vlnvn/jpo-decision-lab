@@ -79,3 +79,10 @@ def test_spearman_bounds():
     from server.mcdm import spearman
     assert spearman({'a':1,'b':2,'c':3},{'a':1,'b':2,'c':3})==1
     assert spearman({'a':1,'b':2,'c':3},{'a':3,'b':2,'c':1})==-1
+def test_ties_and_undefined_leave_one_out():
+    from server.mcdm import leave_one_out,spearman
+    result=leave_one_out([[1],[1],[2]],[1],['Benefit'])
+    assert result[2]['status']=='undefined'
+    assert result[0]['reversals']==[]
+    assert spearman({'a':1,'b':1,'c':3},{'a':1,'b':2,'c':3})==pytest.approx(math.sqrt(3)/2)
+    assert spearman({'a':1,'b':1},{'a':1,'b':2}) is None

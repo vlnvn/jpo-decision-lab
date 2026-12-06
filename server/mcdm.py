@@ -132,14 +132,14 @@ def topsis(matrix, weights, directions):
     return {'ranked':out,'ideal_positive':plus,'ideal_negative':minus,'norms':norms,'zero_norm_columns':[j for j,x in enumerate(norms) if not x]}
 
 def sensitivity(matrix, weights, directions, fraction=.10):
-    base=topsis(matrix,weights,directions)['ranked'][0]['candidate_index']
+    base={r['candidate_index'] for r in topsis(matrix,weights,directions)['ranked'] if r['rank']==1}
     scenarios=[];groups=[g for g,n in enumerate(GROUP_SIZES) for _ in range(n)]
     for g in range(len(GROUP_SIZES)):
         for factor in (1-fraction,1+fraction):
             altered=normalized([v*(factor if groups[j]==g else 1) for j,v in enumerate(weights)])
             rank=topsis(matrix,altered,directions)['ranked']
-            scenarios.append({'group':g,'factor':factor,'leader_changed':rank[0]['candidate_index']!=base,
-                              'leader_index':rank[0]['candidate_index'],'order':[r['candidate_index'] for r in rank]})
+            scenarios.append({'group':g,'factor':factor,'leader_changed':{r['candidate_index'] for r in rank if r['rank']==1}!=base,
+                              'leader_index':rank[0]['candidate_index'],'leader_indices':[r['candidate_index'] for r in rank if r['rank']==1],'order':[r['candidate_index'] for r in rank]})
     return scenarios
 
 def leave_one_out(matrix, weights, directions):
@@ -147,19 +147,42 @@ def leave_one_out(matrix, weights, directions):
     and report pairs of remaining alternatives whose relative order flips."""
     if len(matrix)<3:return []
     full=topsis(matrix,weights,directions)['ranked']
-    position={r['candidate_index']:p for p,r in enumerate(full)}
+    position={r['candidate_index']:r['rank'] for r in full}
     out=[]
     for removed in range(len(matrix)):
         keep=[i for i in range(len(matrix)) if i!=removed]
-        sub=topsis([matrix[i] for i in keep],weights,directions)['ranked']
+        try:
+            sub=topsis([matrix[i] for i in keep],weights,directions)['ranked']
+        except ModelError as exc:
+            out.append({'removed_index':removed,'order':[],'reversals':[], 'status':'undefined','reason':str(exc)})
+            continue
         order=[keep[r['candidate_index']] for r in sub]
-        reversals=[[a,b] for x,a in enumerate(order) for b in order[x+1:] if position[a]>position[b]]
-        out.append({'removed_index':removed,'order':order,'reversals':reversals})
+        ranks={keep[r['candidate_index']]:r['rank'] for r in sub}
+        reversals=[[a,b] for x,a in enumerate(order) for b in order[x+1:] if ranks[a]<ranks[b] and position[a]>position[b]]
+        out.append({'removed_index':removed,'order':order,'reversals':reversals,'status':'ok'})
+    return out
+
+def average_ranks(ranks):
+    """Convert ties (including competition ranks) to midranks."""
+    ordered=sorted(ranks, key=ranks.get)
+    out={}
+    start=0
+    while start<len(ordered):
+        end=start+1
+        while end<len(ordered) and ranks[ordered[end]]==ranks[ordered[start]]:
+            end+=1
+        for key in ordered[start:end]:
+            out[key]=(start+1+end)/2
+        start=end
     return out
 
 def spearman(rank_a, rank_b):
-    """Spearman rank correlation for two complete rankings {key: rank} (ties averaged by caller)."""
-    keys=list(rank_a);n=len(keys)
-    if n<2:return None
-    d2=sum((rank_a[k]-rank_b[k])**2 for k in keys)
-    return 1-6*d2/(n*(n*n-1))
+    """Pearson correlation of midranks; undefined for a constant ranking."""
+    if set(rank_a)!=set(rank_b) or len(rank_a)<2:return None
+    a,b=average_ranks(rank_a),average_ranks(rank_b)
+    n=len(a)
+    mean=(n+1)/2
+    x=[a[k]-mean for k in a];y=[b[k]-mean for k in a]
+    denom=math.sqrt(sum(v*v for v in x)*sum(v*v for v in y))
+    if denom==0:return None
+    return max(-1.,min(1.,sum(u*v for u,v in zip(x,y))/denom))
