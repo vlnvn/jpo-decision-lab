@@ -5,18 +5,17 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from statistics import correlation, StatisticsError
 from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
-
 # Vercel: SQLite sementara, atau PostgreSQL jika DSN tersedia.
 if os.environ.get('VERCEL') and not os.environ.get('JPO_DATABASE_URL','').strip():
     os.environ['JPO_EPHEMERAL_STORAGE'] = '1'
     os.environ.setdefault('JPO_DATABASE', '/tmp/jpo.sqlite3')
-
-# 01 KATALOG DAN SUMBER
+# region 01 KATALOG | kandidat, indikator, benefit/cost, sumber
 GROUPS = ["Keselamatan", "Kebutuhan Pejalan Kaki", "Aksesibilitas", "Kelayakan Teknis", "Ekonomi"]
 CANDIDATES = [
     ("A1", "Area Unpad/BNI"),
@@ -43,24 +42,12 @@ CRITERIA = [
 ]
 # Public landmark reference pins—not validated JPO crossing locations.
 REFERENCE_AREAS = [
-    {"candidate_id":"A1", "label":"Gerbang Unpad", "latitude":-6.9314972, "longitude":107.7762528,
-     "source":"https://commons.wikimedia.org/wiki/File:Gerbang_Universitas_Padjadjaran_Jatinangor_(2024).jpg",
-     "method":"Geotag foto gerbang Unpad 2024", "precision":"Landmark, bukan titik crossing", "verified_crossing":False},
-    {"candidate_id":"A2", "label":"Jalan Ciseke", "latitude":-6.9327467, "longitude":107.7749886,
-     "source":"https://peraturan.bpk.go.id/Download/323294/2.%20Perbup%20336%20Thn%202022%20ttg%20Batas%20Ds%20Hegarmanah%2C%20Kec.%20Jatinangor.pdf",
-     "method":"Koordinat referensi Jalan Ciseke dari dokumen batas desa, tidak membuktikan posisi Simpang Ciseke/Sayang",
-     "precision":"Koridor jalan, bukan titik crossing", "verified_crossing":False},
-    {"candidate_id":"A3", "label":"Kampus ITB Jatinangor (referensi kawasan)", "latitude":-6.9280900, "longitude":107.7704500,
-     "source":"https://p2k.stekom.ac.id/ensiklopedia/Kampus_ITB_Jatinangor",
-     "method":"Koordinat umum Kampus ITB Jatinangor dari direktori sekunder; sumber tidak mengidentifikasi gerbang utama atau titik crossing",
-     "precision":"Koordinat referensi kampus, bukan titik gerbang atau crossing", "verified_crossing":False},
-    {"candidate_id":"A4", "label":"Gerbang PKD IPDN", "latitude":-6.9330625, "longitude":107.7635625,
-     "source":"https://www.arsitag.com/project/videotron-gerbang-pkd-kampus-ipdn-jatinangor/photo/203405",
-     "method":"Titik pusat plus code 3Q87+QC5 (referensi gerbang PKD), bukan koordinat GKPN ataupun titik crossing",
-     "precision":"Landmark berbasis plus code, bukan titik crossing", "verified_crossing":False},
+    {"candidate_id":"A1", "label":"Gerbang Unpad", "latitude":-6.9314972, "longitude":107.7762528, "source":"https://commons.wikimedia.org/wiki/File:Gerbang_Universitas_Padjadjaran_Jatinangor_(2024).jpg", "method":"Geotag foto gerbang Unpad 2024", "precision":"Landmark, bukan titik crossing", "verified_crossing":False},
+    {"candidate_id":"A2", "label":"Jalan Ciseke", "latitude":-6.9327467, "longitude":107.7749886, "source":"https://peraturan.bpk.go.id/Download/323294/2.%20Perbup%20336%20Thn%202022%20ttg%20Batas%20Ds%20Hegarmanah%2C%20Kec.%20Jatinangor.pdf", "method":"Koordinat referensi Jalan Ciseke dari dokumen batas desa, tidak membuktikan posisi Simpang Ciseke/Sayang", "precision":"Koridor jalan, bukan titik crossing", "verified_crossing":False},
+    {"candidate_id":"A3", "label":"Kampus ITB Jatinangor (referensi kawasan)", "latitude":-6.9280900, "longitude":107.7704500, "source":"https://p2k.stekom.ac.id/ensiklopedia/Kampus_ITB_Jatinangor", "method":"Koordinat umum Kampus ITB Jatinangor dari direktori sekunder; sumber tidak mengidentifikasi gerbang utama atau titik crossing", "precision":"Koordinat referensi kampus, bukan titik gerbang atau crossing", "verified_crossing":False},
+    {"candidate_id":"A4", "label":"Gerbang PKD IPDN", "latitude":-6.9330625, "longitude":107.7635625, "source":"https://www.arsitag.com/project/videotron-gerbang-pkd-kampus-ipdn-jatinangor/photo/203405", "method":"Titik pusat plus code 3Q87+QC5 (referensi gerbang PKD), bukan koordinat GKPN ataupun titik crossing", "precision":"Landmark berbasis plus code, bukan titik crossing", "verified_crossing":False},
 ]
 PAPER_TITLE = "Model Pendukung Keputusan untuk Memprioritaskan Lokasi Jembatan Penyeberangan Orang di Jatinangor"
-PAPER_SOURCE = "Manuskrip kelompok, halaman 5–7, Tabel II dan Bagian IV–V"
 REFERENCES = [
  {"id":"paper","label":"Paper kelompok — Tabel II","url":None,"role":"Definisi kriteria dan kandidat"},
  {"id":"speed","label":"Permenhub PM 111/2015 — aturan batas kecepatan","url":"https://jdih.kemenhub.go.id/peraturan/detail?data=05G3OMsYHZy1KUd8c5eOE38VyYryVUJ0c8m6xDzSKTZ38cNcwqcgz4ed4MRKP4tx4OVxjOjVbT44pH7luwUlV38W3hxIco9HU91PMr0iw8bU5cTvSFZ5jxo1rD6yylVzFwK1PTJOWYOYB","role":"Konteks regulasi, bukan distribusi kecepatan teramati"},
@@ -69,8 +56,8 @@ REFERENCES = [
  {"id":"bps","label":"BPS — Kecamatan Jatinangor Dalam Angka 2026","url":"https://sumedangkab.bps.go.id/id/publication/2026/09/28/c1c3e8b08d871bd4bd577b35/kecamatan-jatinangor-dalam-angka-2026.html","role":"Konteks administrasi; bukan pengukuran 14 subkriteria"},
  {"id":"pedestrian","label":"Pedoman fasilitas pejalan kaki Permen PUPR 03/2014","url":"https://peraturan.bpk.go.id/Details/128205/permen-pupr-no-03prtm2014-tahun-2014","role":"Konteks perencanaan; bukan keputusan konstruksi otomatis"},
 ]
-
-# 02 VALIDASI KOORDINAT
+# endregion
+# region 02 GEOGRAFI | batas studi dan ray casting
 @lru_cache(maxsize=1)
 def boundary():
     return json.loads(GEOGRAPHY_JSON)['features'][0]['geometry']
@@ -95,8 +82,8 @@ def district_covers(latitude, longitude):
         if ring_position(longitude, latitude, outer) and not any(ring_position(longitude, latitude, hole)==1 for hole in holes):
             return True
     return False
-
-# 03 FUZZY AHP, TOPSIS, SENSITIVITAS
+# endregion
+# region 03 FUZZY AHP | TFN, matriks, CR, Buckley, bobot global
 # RI (Random Index) dipakai untuk menghitung CR; tabel ini membatasi ukuran matriks sampai 9.
 RI={1:0,2:0,3:.58,4:.9,5:1.12,6:1.24,7:1.32,8:1.41,9:1.45}
 GROUP_SIZES=[4,2,2,3,3]
@@ -139,14 +126,13 @@ def crisp_weights(matrix):
     return normalized([geo(row) for row in matrix])
 def consistency(matrix):
     # CR menggunakan aproksimasi lambda_max dari bobot geometric mean, bukan solver eigenvalue penuh.
-    n=len(matrix);w=crisp_weights(matrix)
+    n = len(matrix); weights = crisp_weights(matrix)
     if n<3:return {'cr':0.,'ci':0.,'lambda_max':float(n)}
-    lam=sum(sum(a*wj for a,wj in zip(row,w))/wi for row,wi in zip(matrix,w))/n
+    lambda_max = sum(sum(a*wj for a,wj in zip(row,weights))/wi for row,wi in zip(matrix,weights))/n
     # CI = (lambda_max - n)/(n - 1); CR = CI/RI. Clamp nol meredam galat floating-point.
-    ci=max(0.,(lam-n)/(n-1))
-    return {'cr':ci/RI[n],'ci':ci,'lambda_max':lam}
+    ci = max(0., (lambda_max-n)/(n-1))
+    return {'cr':ci/RI[n],'ci':ci,'lambda_max':lambda_max}
 def level_status(values, level, group_sizes=GROUP_SIZES):
-    """Completeness and (when complete) crisp CR of one expert's matrix."""
     n=level_size(level,group_sizes);total=len(pairs(n))
     filled=sum(1 for p in pairs(n) if p in values)
     status={'level':level,'filled':filled,'total':total,'complete':filled==total,'cr':None,'consistent':None}
@@ -156,17 +142,16 @@ def level_status(values, level, group_sizes=GROUP_SIZES):
         status.update(cr=cr,consistent=cr<=CR_LIMIT+1e-12)
     return status
 def fuzzy_level_weights(matrices):
-    """Buckley: aggregate experts by geometric mean, fuzzy row geometric mean, centroid."""
     n=len(matrices[0])
     # Agregasi judgment beberapa pakar per komponen TFN dengan geometric mean (AIJ), bukan rata-rata skor akhir.
-    avg=[[[geo([m[i][j][k] for m in matrices]) for k in range(3)] for j in range(n)] for i in range(n)]
+    aggregated=[[[geo([m[i][j][k] for m in matrices]) for k in range(3)] for j in range(n)] for i in range(n)]
     # Buckley: r_i adalah geometric mean setiap baris fuzzy; jumlah r_i dihitung per komponen.
-    g=[[geo([t[k] for t in row]) for k in range(3)] for row in avg]
-    sums=[sum(t[k] for t in g) for k in range(3)]
+    row_means=[[geo([t[k] for t in row]) for k in range(3)] for row in aggregated]
+    total_fuzzy=[sum(t[k] for t in row_means) for k in range(3)]
     # Perkalian dengan invers fuzzy dari jumlah seluruh r_i: (l/sum_u, m/sum_m, u/sum_l).
-    triangles=[(t[0]/sums[2],t[1]/sums[1],t[2]/sums[0]) for t in g]
+    fuzzy_weights=[(t[0]/total_fuzzy[2],t[1]/total_fuzzy[1],t[2]/total_fuzzy[0]) for t in row_means]
     # Centroid (l+m+u)/3 mengubah TFN menjadi angka crisp; normalisasi akhir diperlukan.
-    return normalized([sum(t)/3 for t in triangles]),triangles
+    return normalized([sum(t)/3 for t in fuzzy_weights]), fuzzy_weights
 def calculate_weights(experts,group_sizes=GROUP_SIZES):
     if not experts:raise ModelError('Belum ada penilai. Tambahkan minimal satu penilai di Penilaian pakar.')
     gaps=[]
@@ -197,8 +182,10 @@ def calculate_weights(experts,group_sizes=GROUP_SIZES):
     return {'weights':global_weights,'group_weights':group_weights[0],'local_weights':group_weights[1:],
             'fuzzy_group_weights':[list(t) for t in fuzzy_triangles[0]],
             'crisp_weights':crisp_global,'crisp_group_weights':crisp_group_weights[0],'diagnostics':diagnostics}
+# endregion
+# region 04 TOPSIS | normalisasi, ideal, jarak, skor dan ranking
 def topsis(matrix, weights, directions):
-    m=len(matrix);n=len(weights)
+    m = len(matrix); n = len(weights)
     if m<2 or any(len(row)!=n for row in matrix) or len(directions)!=n:raise ModelError('Bentuk matriks keputusan TOPSIS tidak valid')
     if any(not isinstance(x,(int,float)) or not math.isfinite(x) or x<0 for row in matrix for x in row):raise ModelError('Nilai matriks keputusan tidak valid')
     if any(not math.isfinite(x) or x<0 for x in weights) or abs(sum(weights)-1)>1e-8:raise ModelError('Bobot TOPSIS tidak valid')
@@ -208,26 +195,28 @@ def topsis(matrix, weights, directions):
     # Kolom seluruhnya nol tidak membedakan alternatif dan diberi kontribusi nol, bukan dibagi nol.
     weighted=[[0. if norms[j]==0 else (row[j]/norms[j])*weights[j] for j in range(n)] for row in matrix]
     # Solusi ideal positif/negatif dibentuk dari arah prioritas: Benefit maksimum, Cost minimum (dan sebaliknya).
-    plus=[];minus=[]
+    ideal_positive = []; ideal_negative = []
     for j in range(n):
         vals=[row[j] for row in weighted]
         if directions[j] not in ('Benefit','Cost'):raise ModelError('Arah kriteria tidak valid')
-        plus.append(max(vals) if directions[j]=='Benefit' else min(vals))
-        minus.append(min(vals) if directions[j]=='Benefit' else max(vals))
+        ideal_positive.append(max(vals) if directions[j]=='Benefit' else min(vals))
+        ideal_negative.append(min(vals) if directions[j]=='Benefit' else max(vals))
     out=[]
     for i,row in enumerate(weighted):
         # D+ dan D- adalah jarak Euclidean ke solusi ideal. C* = D-/(D+ + D-), bukan probabilitas kecelakaan.
-        dp=math.dist(row,plus);dm=math.dist(row,minus)
+        d_plus = math.dist(row, ideal_positive); d_minus = math.dist(row, ideal_negative)
         # Jika kedua ideal berimpit, tidak ada dasar membedakan alternatif; jangan memaksakan skor/ranking.
-        if dp+dm==0:raise ModelError('Semua alternatif identik (equal); peringkat tidak terdefinisi (undefined)')
-        out.append({'candidate_index':i,'score':dm/(dp+dm),'d_plus':dp,'d_minus':dm})
+        if d_plus+d_minus==0:raise ModelError('Semua alternatif identik (equal); peringkat tidak terdefinisi (undefined)')
+        out.append({'candidate_index':i,'score':d_minus/(d_plus+d_minus),'d_plus':d_plus,'d_minus':d_minus})
     out.sort(key=lambda a:(-a['score'],a['candidate_index']))
     # Competition ranking (1,1,3) untuk skor dalam toleransi 1e-10 dari awal kelompok; indeks hanya tie-break tampilan.
     group_start=0
     for idx,r in enumerate(out):
         if abs(out[group_start]['score']-r['score'])>1e-10:group_start=idx
         r['rank']=group_start+1
-    return {'ranked':out,'ideal_positive':plus,'ideal_negative':minus,'norms':norms,'zero_norm_columns':[j for j,x in enumerate(norms) if not x]}
+    return {'ranked':out,'ideal_positive':ideal_positive,'ideal_negative':ideal_negative,'norms':norms,'zero_norm_columns':[j for j,x in enumerate(norms) if not x]}
+# endregion
+# region 05 ROBUSTNESS | sensitivity, rank reversal, Spearman
 def sensitivity(matrix, weights, directions, fraction=.10, group_sizes=GROUP_SIZES):
     base={r['candidate_index'] for r in topsis(matrix,weights,directions)['ranked'] if r['rank']==1}
     scenarios=[];groups=[g for g,n in enumerate(group_sizes) for _ in range(n)]
@@ -273,19 +262,15 @@ def average_ranks(ranks):
         start=end
     return out
 def spearman(rank_a, rank_b):
-    """Pearson correlation of midranks; undefined for a constant ranking."""
     if set(rank_a)!=set(rank_b) or len(rank_a)<2:return None
-    # Spearman adalah Pearson atas midrank. Rumus 1-6*sum(d^2)/(n*(n^2-1)) tidak tepat secara umum jika ada ties.
+    # Spearman = Pearson atas midrank; correlation menangani rumus Pearson.
     a,b=average_ranks(rank_a),average_ranks(rank_b)
-    n=len(a)
-    mean=(n+1)/2
-    x=[a[k]-mean for k in a];y=[b[k]-mean for k in a]
-    denom=math.sqrt(sum(v*v for v in x)*sum(v*v for v in y))
-    # Jika seluruh rank sama, varians nol dan korelasi tidak terdefinisi. Jangan mengembalikan 0 seolah valid.
-    if denom==0:return None
-    return max(-1.,min(1.,sum(u*v for u,v in zip(x,y))/denom))
-
-# 04 ADAPTER POSTGRESQL
+    try:
+        return max(-1., min(1., correlation(list(a.values()), [b[k] for k in a])))
+    except StatisticsError:
+        return None  # Ranking konstan: korelasi tidak terdefinisi.
+# endregion
+# region 06 PENYIMPANAN | adapter PostgreSQL, SQLite, transaksi
 _PRIMARY_ORDER = {
     'candidates':'id', 'criteria':'group_index,code',
     'measurements':'candidate_id,code', 'judgments':'expert_id,level,pair_i,pair_j',
@@ -333,8 +318,7 @@ def schema_for_postgres(schema):
     return (schema.replace('INTEGER PRIMARY KEY AUTOINCREMENT','BIGSERIAL PRIMARY KEY')
                   .replace('expert_id INTEGER','expert_id BIGINT')
                   .replace(' REAL',' DOUBLE PRECISION'))
-
-# 05 DATABASE DAN TRANSAKSI
+# Skema database dan transaksi
 DB_PATH=Path(os.environ.get('JPO_DATABASE', str(Path.home()/'.jpo-decision-lab'/'defense.sqlite3')))
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -410,8 +394,8 @@ def workspace_mode(db):
     return r[0] if r else 'empty'
 def set_mode(db,val):
     db.execute("INSERT INTO settings(key,value) VALUES('mode',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(val,))
-
-# 06 DATA SINTETIS
+# endregion
+# region 07 SIMULASI | seed, pengukuran, pakar sintetis
 ASSUMPTIONS={
  "C1.1": (0,4,"illustrative count, no official crossing-level dataset"),
  "C1.2": (22,46,"illustrative speeds under national urban reference of 50 km/h; actual road limit unverified"),
@@ -464,8 +448,8 @@ def demo_reset(db,seed:int):
     set_mode(db,'synthetic')
     audit(db,'scenario_generated',{'seed':seed,'origin':'synthetic','warning':'No Jatinangor measurement or expert judgment was used'})
     return {'seed':seed,'origin':'synthetic','assumptions':ASSUMPTIONS}
-
-# 07 API DAN VALIDASI INPUT
+# endregion
+# region 08 API SETUP | FastAPI dan model input
 ROOT=Path(__file__).resolve().parent
 @asynccontextmanager
 async def lifespan(_app:FastAPI):
@@ -586,6 +570,8 @@ class ObservationInput(BaseModel):
         return self
 class ResetRequest(BaseModel):
     confirm:Literal['CLEAR_ALL_RESEARCH_DATA']
+# endregion
+# region 09 SNAPSHOT | readiness, hash dan status stale
 def all_rows(db,table,order='rowid'):
     return [dict(r) for r in db.execute(f'SELECT * FROM {table} ORDER BY {order}')]
 def group_sizes_for(db):
@@ -626,6 +612,8 @@ def payload(db,compact=False):
     result={'paper':PAPER_TITLE,'storage':storage_mode(),'mode':mode,'candidates':candidates,'criteria':criteria,'paper_criteria':[dict(zip(('code','group_index','label','direction','unit','definition'),row)) for row in CRITERIA],'groups':GROUPS,'measurements':measures,'experts':experts,'judgments':judgments,'judgment_status':judgment_status,'observations':observations,'runs':runs,'readiness':readiness,'references':REFERENCES,'assumptions':ASSUMPTIONS,'dataset_hash':fingerprint,'app_version':'2.0.0'}
     if not compact:result['audit']=all_rows(db,'audit','id DESC')[:60]
     return result
+# endregion
+# region 10 WORKSPACE | health, peta, simulasi dan reset
 @app.get('/api/health')
 def health():
     storage=storage_mode()
@@ -660,6 +648,8 @@ def clear(data:ResetRequest):
         db.execute("UPDATE candidates SET latitude=NULL,longitude=NULL,coordinate_source=NULL,coordinate_verified=0,identity_verified=0,note='',updated_at=?",(now(),))
         set_mode(db,'empty');audit(db,'workspace_cleared',{'origin':'user'})
         return payload(db)
+# endregion
+# region 11 KONFIGURASI | kandidat dan kriteria
 @app.post('/api/candidates')
 def create_candidate(data:CandidateCreate):
     name=data.label.strip()
@@ -713,12 +703,14 @@ def update_candidate(candidate_id:str,data:CandidateUpdate):
             data.label.strip(),data.latitude,data.longitude,(data.coordinate_source or '').strip() or None,int(data.coordinate_verified),int(data.identity_verified),data.note.strip(),now(),candidate_id))
         audit(db,'candidate_changed',{'id':candidate_id,'has_verified_coordinate':data.coordinate_verified})
         return payload(db)
+# endregion
+# region 12 PENGUKURAN | validasi, upsert, impor CSV
 # Validasi semantik Tabel II dipakai oleh input manual dan impor CSV. Kriteria kustom tidak mewarisi aturan kode asli.
 def validate_measurement(data:MeasurementUpdate):
     val=number(data.value)
     if data.code in ('C4.2','C4.3') and (int(val)!=val or not 1<=val<=5):
         fail(422,'Kriteria ordinal harus bilangan bulat 1 sampai 5')
-    if data.code in ('C1.1','C1.3','C1.4','C2.1','C2.2') and int(val)!=val:
+    if data.code in INTEGER_CODES - {'C4.2','C4.3'} and int(val)!=val:
         fail(422,'Kriteria hitungan harus bilangan bulat nonnegatif')
     if data.code=='C1.4' and val<1:
         fail(422,'Jumlah lajur minimal satu')
@@ -795,6 +787,8 @@ def import_measurements(data:CSVImport):
         # Audit dan semua upsert baru commit jika seluruh file lolos; satu baris gagal membatalkan keseluruhan impor.
         audit(db,'measurements_imported',{'count':len(seen),'checked':False})
         return payload(db)
+# endregion
+# region 13 PAKAR | penilai dan pairwise judgment
 @app.post('/api/experts')
 def add_expert(data:ExpertRequest):
     with connect() as db:
@@ -840,6 +834,8 @@ def ordered_experts(db):
             if r['expert_id']==e['id']:
                 e['judgments'][r['level']][(r['pair_i'],r['pair_j'])]=r['intensity']
     return ex
+# endregion
+# region 14 PEMERINGKATAN | proses DSS dan snapshot
 @app.post('/api/rankings')
 # Orkestrator ranking: validasi input -> Fuzzy AHP dan CR -> TOPSIS -> robustness -> simpan snapshot dan audit atomik.
 def compute_rankings():
@@ -916,6 +912,8 @@ def compute_rankings():
           now(),workspace_mode(db),hash_,json.dumps(result,ensure_ascii=False)))
         audit(db,'ranking_computed',{'run_id':cur.lastrowid,'mode':workspace_mode(db),'top':rank['ranked'][0]['candidate_id']})
         return payload(db)
+# endregion
+# region 15 OBSERVASI | rekam, terapkan, hitung ulang
 @app.post('/api/observations')
 # Pencatatan agregat manual tidak langsung mengubah matriks keputusan. Tidak ada kamera atau pipeline CV yang berjalan di sini.
 def observe(data:ObservationInput):
@@ -950,6 +948,8 @@ def apply_observation(observation_id:int):
         db.execute('UPDATE observations SET applied=1 WHERE id=?',(observation_id,))
         audit(db,'observation_applied',{'id':observation_id,'codes':[x[0] for x in updates]})
         return payload(db)
+# endregion
+# region 16 EKSPOR DAN FRONTEND | CSV, JSON, halaman HTML
 def csv_measurements(rows, candidates, criteria):
     """CSV export of the current SQLite workspace, with each row's actual provenance."""
     names={c['id']:c['label'] for c in candidates}
@@ -985,9 +985,9 @@ def export():
 @app.get('/')
 def index():
     return FileResponse(ROOT/'frontend.html',headers={'Cache-Control':'no-store'})
-
-# Aset data GeoJSON HDX-BPS 2020, sama dengan versi deployment; bukan data survei.
+# endregion
+# region 17 GEOJSON | HDX-BPS 2020; bukan data survei
 GEOGRAPHY_JSON = r'''{"type":"FeatureCollection","metadata":{"boundary_kind":"generalized visual administrative boundary","fitness":"not legal boundary, not survey grade","source":"HDX-BPS 2020","source_url":"https://github.com/JfrAziz/indonesia-district","source_date":"2019-12-20","original_outer_vertices":1057,"display_outer_vertices":391,"aggregation":"dissolve of 12 village geometries"},"features":[{"type":"Feature","properties":{"code":"32.11.15","name":"KECAMATAN JATINANGOR","parent_name":"KABUPATEN SUMEDANG","source":"HDX-BPS-2020","source_date":"2019-12-20","valid_on":"2020-04-01","geometry_kind":"Dissolved perimeter of twelve village MultiPolygons","render_simplification_tolerance_degrees":0.00007,"usage":"Research cartographic context only; not a certified legal boundary"},"geometry":{"type":"Polygon","coordinates":[[[107.75885,-6.94373],[107.75779,-6.94212],[107.75765,-6.94117],[107.75808,-6.93995],[107.75778,-6.93957],[107.75727,-6.93945],[107.75696,-6.93835],[107.75715,-6.93787],[107.7574,-6.93782],[107.75756,-6.93721],[107.75782,-6.93675],[107.75771,-6.93663],[107.7574,-6.93668],[107.75739,-6.93653],[107.7576,-6.9361],[107.75755,-6.93588],[107.75766,-6.93562],[107.75755,-6.93529],[107.75795,-6.93512],[107.75802,-6.93483],[107.75799,-6.93409],[107.75771,-6.93345],[107.75726,-6.93296],[107.7573,-6.93239],[107.75774,-6.93236],[107.75786,-6.93213],[107.75783,-6.93166],[107.75741,-6.9315],[107.7576,-6.93024],[107.75762,-6.92934],[107.75737,-6.92917],[107.75687,-6.92917],[107.75694,-6.92878],[107.75716,-6.9287],[107.75737,-6.92816],[107.75771,-6.92803],[107.75784,-6.92751],[107.75771,-6.92733],[107.75776,-6.92719],[107.75837,-6.92704],[107.75849,-6.92673],[107.75802,-6.92587],[107.75858,-6.92546],[107.75876,-6.92544],[107.75879,-6.92476],[107.75837,-6.92422],[107.75835,-6.924],[107.75865,-6.92279],[107.75853,-6.9222],[107.75863,-6.92192],[107.75887,-6.92164],[107.75907,-6.92097],[107.75986,-6.92088],[107.76009,-6.92061],[107.75988,-6.92043],[107.75965,-6.9204],[107.7596,-6.92024],[107.7598,-6.91898],[107.75952,-6.91894],[107.75951,-6.91879],[107.7592,-6.91873],[107.75919,-6.91863],[107.75982,-6.91783],[107.75924,-6.91745],[107.75926,-6.91735],[107.75962,-6.91731],[107.75967,-6.91723],[107.75982,-6.91668],[107.75977,-6.91638],[107.75962,-6.91632],[107.75934,-6.91644],[107.75906,-6.91574],[107.75884,-6.91554],[107.7587,-6.91493],[107.75842,-6.9146],[107.75858,-6.91423],[107.75887,-6.91401],[107.75881,-6.91376],[107.75913,-6.91356],[107.75943,-6.91299],[107.75932,-6.91278],[107.76014,-6.91237],[107.7604,-6.91172],[107.76101,-6.91132],[107.76175,-6.91012],[107.76225,-6.90954],[107.76222,-6.90903],[107.7626,-6.90702],[107.76347,-6.90604],[107.76337,-6.90475],[107.76407,-6.90345],[107.76459,-6.90281],[107.76466,-6.90248],[107.76463,-6.90166],[107.76451,-6.9014],[107.76395,-6.90117],[107.76392,-6.90054],[107.76357,-6.89956],[107.76363,-6.89934],[107.76434,-6.89918],[107.76451,-6.89873],[107.76474,-6.89842],[107.76518,-6.89812],[107.76525,-6.89792],[107.76513,-6.89745],[107.76487,-6.89711],[107.76352,-6.89663],[107.76343,-6.89645],[107.76349,-6.89604],[107.76334,-6.89572],[107.76216,-6.89427],[107.76263,-6.89376],[107.76287,-6.89382],[107.76313,-6.89417],[107.76332,-6.89422],[107.76353,-6.8941],[107.76374,-6.89331],[107.76413,-6.89335],[107.76454,-6.89362],[107.76471,-6.89401],[107.76652,-6.89375],[107.76655,-6.89343],[107.76726,-6.89385],[107.76796,-6.89453],[107.77099,-6.89832],[107.77168,-6.89779],[107.77282,-6.89823],[107.77397,-6.89772],[107.77432,-6.89712],[107.77523,-6.89707],[107.77545,-6.89674],[107.77588,-6.89659],[107.77729,-6.89564],[107.77709,-6.89514],[107.77752,-6.89472],[107.77771,-6.89464],[107.77815,-6.89472],[107.77943,-6.89513],[107.77942,-6.89536],[107.78016,-6.89567],[107.78027,-6.89581],[107.78005,-6.89631],[107.77991,-6.89635],[107.78026,-6.89641],[107.78017,-6.89702],[107.78092,-6.89774],[107.78075,-6.8991],[107.7813,-6.89963],[107.78201,-6.89987],[107.78214,-6.90045],[107.7824,-6.90052],[107.78297,-6.9004],[107.78303,-6.90009],[107.78321,-6.89995],[107.78371,-6.90002],[107.78392,-6.90033],[107.78418,-6.90035],[107.7846,-6.90028],[107.78523,-6.89989],[107.78509,-6.89918],[107.78491,-6.89896],[107.78505,-6.89883],[107.78503,-6.89859],[107.78491,-6.89852],[107.78532,-6.89742],[107.78564,-6.89752],[107.78596,-6.89723],[107.78597,-6.89699],[107.78563,-6.89617],[107.78585,-6.89593],[107.78596,-6.89553],[107.78663,-6.89565],[107.78723,-6.89649],[107.78745,-6.89709],[107.78747,-6.8977],[107.78698,-6.89884],[107.78734,-6.89953],[107.78778,-6.89962],[107.78804,-6.89999],[107.78747,-6.9006],[107.78755,-6.90073],[107.788,-6.90071],[107.78824,-6.90135],[107.78813,-6.90199],[107.78805,-6.9022],[107.78779,-6.90237],[107.78773,-6.90291],[107.78699,-6.90493],[107.78691,-6.90532],[107.78706,-6.90595],[107.78701,-6.90637],[107.78672,-6.90677],[107.78619,-6.90678],[107.78603,-6.90671],[107.78604,-6.90655],[107.78637,-6.90646],[107.78648,-6.90618],[107.78578,-6.90599],[107.78531,-6.90628],[107.78438,-6.90738],[107.78348,-6.9074],[107.78329,-6.90768],[107.78331,-6.90783],[107.78375,-6.90826],[107.7837,-6.90842],[107.78294,-6.90864],[107.7825,-6.90953],[107.78266,-6.90986],[107.78418,-6.91041],[107.78443,-6.91075],[107.78429,-6.91129],[107.78385,-6.91173],[107.78346,-6.91195],[107.78287,-6.91285],[107.78296,-6.913],[107.78337,-6.91304],[107.78391,-6.91285],[107.78422,-6.91323],[107.7842,-6.91347],[107.784,-6.91379],[107.78365,-6.9141],[107.78304,-6.91421],[107.78306,-6.91449],[107.78351,-6.91489],[107.78377,-6.91493],[107.78441,-6.91472],[107.78447,-6.91555],[107.78407,-6.91675],[107.78416,-6.91694],[107.78454,-6.91715],[107.78463,-6.9179],[107.78478,-6.91799],[107.78499,-6.91792],[107.78537,-6.91754],[107.78591,-6.91743],[107.78604,-6.91751],[107.78603,-6.9177],[107.78569,-6.91811],[107.78575,-6.91843],[107.78533,-6.91927],[107.78534,-6.91948],[107.78608,-6.92005],[107.78629,-6.92053],[107.78635,-6.92109],[107.7862,-6.92117],[107.78559,-6.92096],[107.78572,-6.92162],[107.78598,-6.92195],[107.78648,-6.92176],[107.78707,-6.92201],[107.78722,-6.92198],[107.78713,-6.92184],[107.78726,-6.92166],[107.78756,-6.92145],[107.78776,-6.92146],[107.78839,-6.92227],[107.78885,-6.92225],[107.78999,-6.92104],[107.79026,-6.92089],[107.79039,-6.92118],[107.79108,-6.92161],[107.79115,-6.92207],[107.7915,-6.92205],[107.79225,-6.92264],[107.79314,-6.92257],[107.79324,-6.92305],[107.79375,-6.92359],[107.79397,-6.92371],[107.7946,-6.92353],[107.79554,-6.92376],[107.79868,-6.92613],[107.79935,-6.92695],[107.79998,-6.92734],[107.80029,-6.92767],[107.80057,-6.92843],[107.80134,-6.9297],[107.80159,-6.9299],[107.80162,-6.9302],[107.80196,-6.93084],[107.80204,-6.93176],[107.80235,-6.93195],[107.80312,-6.93434],[107.80304,-6.93592],[107.80201,-6.93768],[107.80158,-6.93814],[107.80152,-6.93856],[107.80163,-6.94053],[107.80265,-6.94361],[107.80281,-6.94456],[107.80263,-6.94526],[107.80233,-6.94588],[107.80155,-6.94678],[107.79937,-6.94891],[107.79864,-6.94972],[107.79852,-6.95009],[107.79837,-6.95008],[107.79794,-6.95068],[107.79779,-6.9516],[107.7978,-6.95318],[107.79726,-6.95349],[107.79658,-6.95323],[107.79647,-6.95345],[107.79645,-6.95552],[107.7967,-6.95588],[107.79673,-6.95631],[107.79654,-6.95952],[107.7966,-6.96016],[107.79678,-6.96055],[107.7966,-6.96073],[107.79537,-6.96063],[107.79496,-6.96142],[107.79412,-6.96147],[107.79332,-6.9613],[107.79302,-6.96145],[107.79166,-6.96109],[107.79147,-6.9612],[107.79133,-6.96175],[107.78264,-6.95888],[107.78267,-6.95867],[107.78211,-6.95848],[107.78239,-6.95677],[107.78163,-6.95666],[107.7816,-6.95629],[107.78113,-6.95621],[107.7811,-6.95579],[107.78136,-6.95512],[107.77949,-6.95487],[107.77942,-6.95518],[107.77851,-6.95506],[107.77809,-6.95718],[107.77663,-6.9567],[107.77659,-6.95686],[107.77399,-6.95603],[107.77383,-6.9577],[107.77359,-6.95832],[107.77445,-6.95845],[107.77419,-6.95949],[107.77169,-6.95913],[107.77166,-6.95892],[107.77146,-6.95879],[107.77088,-6.95865],[107.7709,-6.95852],[107.76897,-6.95743],[107.76966,-6.95617],[107.76989,-6.95553],[107.77018,-6.95517],[107.77063,-6.95496],[107.76667,-6.95367],[107.76488,-6.95221],[107.76478,-6.95265],[107.76408,-6.95291],[107.76424,-6.9533],[107.76427,-6.9539],[107.76499,-6.95401],[107.76481,-6.95495],[107.76384,-6.95497],[107.76374,-6.95599],[107.76298,-6.95633],[107.76222,-6.95616],[107.76192,-6.95355],[107.76151,-6.95332],[107.75992,-6.95276],[107.75913,-6.95488],[107.7587,-6.95492],[107.75847,-6.95543],[107.7577,-6.9556],[107.7569,-6.9556],[107.75693,-6.95535],[107.75658,-6.9556],[107.75522,-6.95604],[107.75476,-6.95444],[107.75421,-6.95381],[107.75366,-6.9526],[107.75376,-6.95173],[107.75405,-6.95133],[107.75391,-6.95116],[107.75411,-6.95081],[107.75482,-6.95028],[107.75525,-6.9494],[107.75545,-6.94937],[107.7556,-6.94919],[107.75593,-6.94854],[107.75605,-6.94791],[107.75621,-6.94782],[107.75653,-6.94715],[107.75684,-6.94718],[107.75716,-6.94707],[107.75754,-6.94628],[107.75784,-6.94619],[107.75898,-6.94392],[107.75885,-6.94373]]]}}]}'''
-
 if os.environ.get('VERCEL'):
     initialize()
+# endregion

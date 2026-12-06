@@ -15,9 +15,9 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
   <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js" defer></script>
   <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet/leaflet-maplibre-gl.js" defer></script>
-<!-- CSS: desain dasar, komponen dan peta; aturan asli dipertahankan. -->
+<!-- #region CSS — desain dan layout -->
 <style>
-/* JPO Decision Lab — base system. * Light admin shell: gray-blue frame, one white work surface, flat bordered cards. * Map-specific styles live in studio.css. */
+/* Desain dasar: warna, tipografi, layout, tabel, form dan responsif. */
 :root { --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; --mono: ui-monospace, 'Cascadia Code', Consolas, monospace; --frame: #e4e8ef; --surface: #ffffff; --subtle: #f6f7f9; --line: #ebedf0; --line-strong: #dcdfe4; --text: #23272f; --muted: #6b7280; --faint: #9aa1ac; --primary: #2160d8;
 --primary-hover: #1a4fb5; --primary-soft: #ecf2fd; --success: #1d7f47; --success-soft: #e9f6ee; --warning: #9a5b0d; --warning-soft: #fdf4e6; --danger: #b4401b; --danger-soft: #fdeee8; --radius: 16px; --radius-sm: 10px; --shadow-sm: 0 1px 2px rgb(16 24 40 / .05), 0 1px 3px rgb(16 24 40 / .04);
 --shadow-lg: 0 20px 50px rgb(16 24 40 / .16); } *, *::before, *::after { box-sizing: border-box; } html, body { margin: 0; min-width: 320px; } body { font-family: var(--font); font-size: 14px; line-height: 1.5; color: var(--text); background: var(--frame); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
@@ -122,7 +122,7 @@ label.check input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex:
 @media (max-width: 540px) { .sidebar nav { grid-template-columns: repeat(2, minmax(0, 1fr)); } .study-strip { grid-template-columns: 1fr 1fr; } .strip-cell { padding: 12px 14px; } .strip-cell strong { font-size: 22px; } }
 @media (max-width: 360px) { .modal-inner { padding: 14px; } .modal .candidate-form-actions { bottom: -14px; } .modal .candidate-form-actions .btn { font-size: 12px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-/* JPO Decision Lab — map workspace. * Leaflet map, offline boundary fallback, landmark reference pins and the * candidate inspector. Uses the tokens defined in styles.css. */ .studio-map { overflow: hidden; min-width: 0; }
+/* Peta: Leaflet, fallback batas wilayah, landmark, panel kandidat. */ .studio-map { overflow: hidden; min-width: 0; }
 .map-topline { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 16px 20px; } .map-title { min-width: 0; } .map-title p { color: var(--muted); font-size: 13px; margin-top: 2px; } .map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .layer-toggle { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--radius-sm); background: var(--subtle); } .layer-toggle button { border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; font-size: 13px; color: var(--muted); min-height: 30px; }
 .layer-toggle button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); font-weight: 500; }
@@ -169,8 +169,10 @@ background: var(--surface); border: 1px solid var(--line); border-radius: 14px; 
 .map-floating-caption { left: 10px; top: 10px; } .basemap-status { left: 56px; bottom: 12px; font-size: 11px; } .candidate-list { grid-template-columns: 1fr; } .reference-fallback .fallback-label { display: none; } .map-footnote { flex-direction: column; padding: 12px 16px; } }
 @media (prefers-reduced-motion: reduce) { .map-underlay, .reference-marker { transition: none; } }
 </style>
+<!-- #endregion -->
 </head>
 <body>
+<!-- #region HTML — navigasi, halaman, modal -->
 <a class="skip" href="#content">Lewati navigasi</a>
 <div class="shell">
   <aside class="sidebar">
@@ -194,12 +196,14 @@ background: var(--surface); border: 1px solid var(--line); border-radius: 14px; 
 </div>
 <div role="status" aria-live="polite" id="flash" class="flash" hidden></div>
 <dialog id="modal" class="modal"><div id="modal-content"></div></dialog>
-<!-- JavaScript: state, API, render, form dan event. -->
+<!-- #endregion -->
+<!-- #region JAVASCRIPT — interaksi dan API -->
 <script>
 function boot() {
-/* JPO Decision Lab client. State is fetched from the API, never inferred from local hardcoded observations. */
+/* JPO Decision Lab: input -> API -> snapshot -> render. Perhitungan DSS berada di backend. */
 (() => {
     'use strict';
+    // #region 01 STATE DAN HELPER — snapshot, format angka, escape HTML
     const view = document.getElementById('content');
     const modal = document.getElementById('modal');
     const flashEl = document.getElementById('flash');
@@ -236,7 +240,8 @@ function boot() {
     const dataMap = () => new Map(state.measurements.map(r => [r.candidate_id + '|' + r.code, r]));
     function toast(message, err = false) { flashEl.textContent = message; flashEl.classList.toggle('error', err); flashEl.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { flashEl.hidden = true; }, 5200); }
     // Satu jalur komunikasi JSON same-origin; backend menentukan hasil validasi dan status HTTP. GET tidak memakai cache.
-    // 02 HTTP / API
+    // #endregion
+    // #region 02 HTTP / API
     async function request(path, method = 'GET', payload) {
         let res;
         try {
@@ -307,7 +312,8 @@ function boot() {
         const steps = [['measurements', '01', 'Lengkapi data', `${state.candidates.length} lokasi × ${state.criteria.length} indikator`], ['weights', '02', 'Bobot pakar', 'Perbandingan Fuzzy AHP'], ['ranking', '03', 'Prioritas kajian', 'Hasil TOPSIS'], ['observations', '04', 'Validasi lapangan', 'Agregat observasi'], ['audit', '05', 'Jejak keputusan', 'Data & perhitungan']];
         return `<div class="workflow-heading"><h2>Alur kerja</h2></div><div class="workflow-steps">${steps.map(([id, code, title, detail]) => `<button type="button" class="workflow-step" data-screen="${id}"><span class="step-num">${Number(code)}</span><span><b>${title}</b><small>${detail}</small></span></button>`).join('')}</div>`;
     }
-    // 03 IKHTISAR LOKASI
+    // #endregion
+    // #region 03 IKHTISAR LOKASI
     function overview() {
         const actions = button('open-demo','Mulai simulasi','primary') + button('export-csv','Unduh CSV pengukuran','secondary') + button('clear','Kosongkan data','ghost');
         const count = state.readiness;
@@ -321,7 +327,8 @@ function boot() {
             ${workflow()}`;
     }
     // Render dari katalog aktif dan record yang tersedia; data hilang ditampilkan sebagai tanda kosong, bukan angka nol.
-    // 04 DATA PENELITIAN
+    // #endregion
+    // #region 04 DATA PENELITIAN
     function measurements() {
         const cand = cById(selectedCandidate) || state.candidates[0];
         const records = dataMap();
@@ -360,7 +367,8 @@ function boot() {
         return `<div class="panel"><div class="table-scroll" tabindex="0" role="region" aria-label="Status matriks setiap penilai"><table class="status-table"><thead><tr><th>Penilai</th>${levels.map(l => `<th>${safe(levelNames[l])}</th>`).join('')}<th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
     }
     // Hanya pasangan segitiga atas yang diisi. Pilihan negatif adalah arah preferensi B; resiprokal dihitung di server.
-    // 05 PENILAIAN PAKAR
+    // #endregion
+    // #region 05 PENILAIAN PAKAR
     function weights() {
         if (!state.experts.length)
             selectedExpert = null;
@@ -384,6 +392,7 @@ function boot() {
     }
     const labelOf = id => cById(id)?.label || recentRun()?.result?.candidate_snapshot?.find(c => c.id === id)?.label || id;
     // Checklist menjelaskan kesiapan data; server tetap otoritatif dan memvalidasi ulang setiap permintaan ranking.
+    // Readiness dan analisis hasil: status input, pembanding AHP, sensitivitas.
     function readinessChecklist() {
         const r = state.readiness, n = state.candidates.length;
         const items = [
@@ -423,7 +432,8 @@ function boot() {
         return `<div class="panel pad"><div class="panel-title"><h2>Bobot Fuzzy AHP</h2><span>Jumlah = 1</span></div>${gw.length ? `<h3>Bobot kelompok</h3><div class="table-scroll"><table class="table-small"><thead><tr><th>Kelompok</th><th>Fuzzy AHP</th><th>AHP</th></tr></thead><tbody>${state.groups.map((g, i) => `<tr><td>${safe(g)}</td><td class="num">${pct(gw[i], 2)}</td><td class="num">${r.weights.crisp_group_weights ? pct(r.weights.crisp_group_weights[i], 2) : '—'}</td></tr>`).join('')}</tbody></table></div><h3>Bobot global subkriteria</h3>` : ''}<div class="table-scroll"><table><thead><tr><th>Kode</th><th>Indikator</th><th>Arah</th><th>Bobot</th></tr></thead><tbody>${(r.criteria_snapshot || state.criteria).map((c, i) => `<tr><td class="metadata">${safe(c.code)}</td><td>${safe(c.label)}</td><td>${safe(c.direction)}</td><td class="num">${num(r.weights.weights[i] * 100, 2)}%</td></tr>`).join('')}</tbody></table></div></div>`;
     }
     // Hasil TOPSIS adalah snapshot historis, bukan hitung ulang client. Stale berarti fingerprint input sudah berubah.
-    // 06 HASIL TOPSIS
+    // #endregion
+    // #region 06 HASIL TOPSIS
     function ranking() {
         const run = recentRun(), r = run?.result;
         const records = r?.topsis?.ranked || [];
@@ -440,7 +450,8 @@ function boot() {
         return head('Pemeringkatan kandidat', 'Bandingkan kandidat menggunakan nilai pengukuran dan bobot hasil penilaian.', button('run-ranking', 'Jalankan perhitungan', 'primary')) + banner() + (showChecklist ? check.html : '') + output;
     }
     // Form mencatat agregat manual. Tombol Terapkan mengubah indikator melalui API, bukan mengaktifkan kamera.
-    // 07 OBSERVASI
+    // #endregion
+    // #region 07 OBSERVASI
     function observations() {
         const obs = state.observations;
         const options = state.candidates.map(c => [c.id, `${c.id} — ${c.label}`]);
@@ -462,12 +473,14 @@ function boot() {
         const d=new Date(input);if(!Number.isFinite(d.getTime()))return String(input);
         return new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d);
     };
-    // 08 RIWAYAT
+    // #endregion
+    // #region 08 RIWAYAT
     function audit() {
         return head('Riwayat dan sumber', 'Periksa perubahan data, waktu perhitungan, serta rujukan yang digunakan.', button('export', 'Unduh JSON', 'secondary')) + banner() +
             `<div class="section-heading"><h2>Aktivitas penelitian</h2><span>${state.audit.length} entri terbaru</span></div><div class="panel table-scroll audit-table-scroll" tabindex="0" role="region" aria-label="Riwayat aktivitas penelitian"><table class="table-small"><thead><tr><th>Waktu (WIB)</th><th>Aktivitas</th><th>Rincian</th></tr></thead><tbody>${state.audit.length ? state.audit.map(a => `<tr><td class="metadata no-wrap">${safe(inWIB(a.created_at))}</td><td class="audit-action">${safe(auditActionLabels[a.action] || a.action)}</td><td class="source-cell"><details class="audit-details"><summary>Lihat rincian</summary><pre>${safe(a.payload)}</pre></details></td></tr>`).join('') : '<tr><td colspan="3" class="empty-panel">Belum ada aktivitas.</td></tr>'}</tbody></table></div><div class="section-heading"><h2>Referensi data & metode</h2><span>Sumber referensi</span></div><div class="ref-list">${state.references.map(ref => `<article class="ref-item"><h3>${safe(ref.label)}</h3><p>${safe(ref.role)}</p>${ref.url ? `<a target="_blank" rel="noreferrer" href="${safe(ref.url)}">Lihat sumber</a>` : '<span class="metadata">Manuskrip kelompok yang mendasari model</span>'}</article>`).join('')}</div><div class="section-heading"><h2>Batas penggunaan</h2></div><div class="notice">Biaya pembangunan dalam skenario sintetis mengambil kisaran ilustratif dari skala anggaran proyek publik di wilayah lain—tanpa mengasumsikan biaya Jatinangor sama. Nilai volume pejalan kaki, kendaraan, hambatan, dan luas lahan adalah asumsi eksplisit, bukan hasil observasi atau estimasi statistik populasi.</div>`;
     }
     // Render ulang halaman dari state yang sama. Bersihkan instance peta, event, dan timer sebelum mengganti DOM.
+    // Render layar dari snapshot API; tidak melakukan perhitungan DSS.
     function render() {
         if (!state)
             return;
@@ -505,7 +518,8 @@ function boot() {
         document.getElementById('observation-form')?.addEventListener('submit', saveObservation);
     }
     // Ambil ring luar kecamatan dari GeoJSON sumber; bukan koordinat hasil survei JPO.
-    // 09 PETA DAN KOORDINAT
+    // #endregion
+    // #region 09 PETA DAN KOORDINAT
     function districtRing() {
         const f = geography?.features?.find(x => x.properties?.code === '32.11.15');
         const ring = f?.geometry?.type === 'Polygon' ? f.geometry.coordinates?.[0] : null;
@@ -689,7 +703,8 @@ function boot() {
             openCandidate(candidate,e.latlng.lat,e.latlng.lng);
         });
     }
-    // 10 DIALOG DAN FORM
+    // #endregion
+    // #region 10 DIALOG DAN FORM
     function openGuide() {
         const steps=[
             ['Buat skenario', `Gunakan seed 202611 dan katalog asli paper. Workspace akan diisi ${state.readiness.expected} nilai dan penilaian pakar berlabel simulasi. Data lama tergantikan.`],
@@ -747,6 +762,7 @@ function boot() {
         });
     }
     // Baca file UTF-8 di browser lalu kirim teks ke API. Validasi baris dan transaksi ada di backend, bukan hanya accept='.csv'.
+    // Impor CSV: kirim file ke API, backend memvalidasi seluruh baris.
     function openCSVImport() {
         open(`<h2>Impor pengukuran CSV</h2><p>Gunakan header dari CSV pengukuran. Hanya baris berlabel field yang diterima. Seluruh impor dibatalkan jika ada baris salah; nilai masuk sebagai draft dan perlu diperiksa kembali. Pasangan kandidat dan kriteria yang sudah ada akan diperbarui.</p><form id="csv-import-form"><div class="field"><label>File CSV UTF-8</label><input name="file" type="file" accept=".csv,text/csv" required></div><div class="form-actions">${button('close-modal','Batal')}<button class="btn" type="submit">Impor sebagai draft</button></div></form>`);
         document.getElementById('csv-import-form').addEventListener('submit',async e=>{
@@ -800,6 +816,7 @@ function boot() {
         await mutate('/observations', 'POST', input, 'Observasi tercatat. Klik Terapkan untuk pembaruan nilai.');
     }
     // Kirim pasangan beserta level dan indeks, termasuk null untuk menghapus judgment. CR dihitung oleh server.
+    // Simpan matriks penilai; perhitungan CR dilakukan di backend.
     async function saveJudgments() {
         if (!selectedExpert) {
             toast('Tambahkan penilai dahulu.', true);
@@ -825,7 +842,8 @@ function boot() {
     function download() { window.location.href = '/api/export'; }
     function downloadCSV() { window.location.href = '/api/export/measurements.csv'; }
     // Event delegation menjaga tombol hasil render dinamis tetap berfungsi tanpa memasang listener klik per tombol.
-    // 11 EVENT DAN NAVIGASI
+    // #endregion
+    // #region 11 EVENT DAN NAVIGASI
     async function onAction(event) {
         const target = event.target.closest('[data-action], [data-screen]');
         if (!target)
@@ -930,7 +948,8 @@ function boot() {
     document.getElementById('export-global').addEventListener('click', download);
     document.getElementById('help-guide').addEventListener('click', openGuide);
     // Workspace dan geometri diminta paralel. Workspace wajib berhasil; kegagalan peta tidak menghalangi analisis data.
-    // 12 INISIALISASI
+    // #endregion
+    // #region 12 INISIALISASI
     async function start() {
         try {
             const result = await Promise.allSettled([request('/workspace'),request('/geography/jatinangor')]);
@@ -946,9 +965,11 @@ function boot() {
         }
     }
     start();
+    // #endregion
 })();
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 </script>
+<!-- #endregion -->
 </body>
 </html>
