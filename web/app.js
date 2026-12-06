@@ -230,7 +230,7 @@
     }
     const auditActionLabels = {
         workspace_cleared:'Workspace dikosongkan', scenario_generated:'Skenario dibuat',
-        candidate_added:'Kandidat ditambahkan', candidate_removed:'Kandidat dihapus', criteria_configured:'Kriteria dikonfigurasi', measurements_imported:'Pengukuran CSV diimpor', candidate_changed:'Kandidat diperbarui', measurement_changed:'Nilai pengukuran diperbarui',
+        coordinate_verification_revoked:'Status verifikasi koordinat ditinjau ulang', candidate_added:'Kandidat ditambahkan', candidate_removed:'Kandidat dihapus', criteria_configured:'Kriteria dikonfigurasi', measurements_imported:'Pengukuran CSV diimpor', candidate_changed:'Kandidat diperbarui', measurement_changed:'Nilai pengukuran diperbarui',
         expert_added:'Penilai ditambahkan', expert_removed:'Penilai dihapus', judgments_updated:'Perbandingan pakar disimpan',
         ranking_computed:'Pemeringkatan dihitung', observation_recorded:'Observasi dicatat',
         observation_applied:'Observasi diterapkan'

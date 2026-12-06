@@ -96,3 +96,8 @@ def test_weights_dynamic_group_sizes():
     assert result['local_weights'][1]==[1.]
     matrix=[[float(j+1) for j in range(sum(sizes))],[float(j+2) for j in range(sum(sizes))]]
     assert len(sensitivity(matrix,result['weights'],['Benefit']*sum(sizes),group_sizes=sizes))==10
+
+def test_topsis_scale_stability_for_finite_norms():
+    base=topsis([[1,2],[2,1]],[.5,.5],['Benefit','Cost'])['ranked']
+    scaled=topsis([[1e200,2e-200],[2e200,1e-200]],[.5,.5],['Benefit','Cost'])['ranked']
+    assert [x['score'] for x in scaled]==pytest.approx([x['score'] for x in base])

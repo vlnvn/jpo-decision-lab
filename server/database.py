@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from .catalog import CANDIDATES, CRITERIA
 from .postgres import Connection as PostgresConnection, schema_for_postgres
+from .geography import covers as district_covers
 
 PROJECT_ROOT=Path(__file__).resolve().parents[1]
 DB_PATH=Path(os.environ.get("JPO_DATABASE", str(PROJECT_ROOT/"data"/"jpo.sqlite3")))
@@ -110,6 +111,12 @@ def initialize():
             db.execute("INSERT INTO settings(key,value) VALUES('catalog_initialized','1')")
         db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('candidate_sequence','4')")
         db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('mode','empty')")
+        # Legacy records may predate server-side boundary validation. Keep the
+        # original coordinate/source, but revoke only an unsupported verification flag.
+        for row in db.execute('SELECT * FROM candidates WHERE coordinate_verified=1').fetchall():
+            if row['latitude'] is None or row['longitude'] is None or not (row['coordinate_source'] or '').strip() or not district_covers(row['latitude'],row['longitude']):
+                db.execute('UPDATE candidates SET coordinate_verified=0,updated_at=? WHERE id=?',(now(),row['id']))
+                audit(db,'coordinate_verification_revoked',{'candidate':row['id'],'reason':'Missing source or outside generalized study boundary'})
 
 def audit(db,action,payload):
     db.execute("INSERT INTO audit(created_at,action,payload) VALUES(?,?,?)",(now(),action,json.dumps(payload,ensure_ascii=False)))

@@ -210,7 +210,15 @@ def payload(db,compact=False):
     return result
 
 @app.get('/api/health')
-def health():return {'service':'jpo-decision-lab','status':'ok','version':'2.0.0','storage':dbs.storage_mode(),'persistent':dbs.storage_mode()!='ephemeral'}
+def health():
+    storage=dbs.storage_mode()
+    status={'service':'jpo-decision-lab','status':'ok','version':'2.0.0','storage':storage,'persistent':storage!='ephemeral'}
+    try:
+        with dbs.connect() as db:db.execute('SELECT 1').fetchone()
+    except Exception:
+        status['status']='database_unavailable'
+        return JSONResponse(status_code=503,content=status)
+    return status
 
 @app.get('/api/geography/jatinangor')
 def jatinangor_boundary():
@@ -314,6 +322,19 @@ def validate_measurement(data:MeasurementUpdate):
         fail(422,'Sumber data (minimal 4 karakter) dan periode (minimal 3 karakter) wajib diisi')
     return val
 
+def pedestrian_pair_error(hourly,peak):
+    if hourly is None or peak is None:return None
+    if hourly['period'].strip()!=peak['period'].strip():
+        return 'C2.1 dan C2.2 harus merujuk jendela satu jam yang sama'
+    if not hourly['value']/4<=peak['value']<=hourly['value']:
+        return 'C2.2 harus antara seperempat dan total C2.1 pada periode yang sama'
+    return None
+
+def pedestrian_pair(db,candidate_id,checked_only=True):
+    rows=db.execute("SELECT * FROM measurements WHERE candidate_id=? AND code IN ('C2.1','C2.2')",(candidate_id,))
+    values={r['code']:r for r in rows if not checked_only or r['checked']}
+    return pedestrian_pair_error(values.get('C2.1'),values.get('C2.2'))
+
 def store_measurement(db,data):
     val=validate_measurement(data)
     if not db.execute('SELECT 1 FROM candidates WHERE id=?',(data.candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
@@ -326,6 +347,9 @@ def update_measurement(data:MeasurementUpdate):
     with dbs.connect() as db:
         if dbs.mode(db)=='synthetic':fail(409,'Skenario simulasi sedang aktif. Kosongkan data sebelum mengisi data lapangan.')
         store_measurement(db,data)
+        if data.code in ('C2.1','C2.2') and data.checked:
+            error=pedestrian_pair(db,data.candidate_id)
+            if error:fail(422,error+'; tinjau pasangan nilai atau tandai draft terlebih dahulu')
         dbs.set_mode(db,'field')
         dbs.audit(db,'measurement_changed',{'candidate':data.candidate_id,'criterion':data.code,'checked':data.checked})
         return payload(db)
@@ -349,12 +373,20 @@ def import_measurements(data:CSVImport):
                 if row['origin']!='field' or row['checked'] not in ('0','1'):fail(422,f'Baris {index}: origin wajib field dan checked wajib 0 atau 1')
                 try:
                     entry=MeasurementUpdate(candidate_id=key[0],code=key[1],value=float(row['value']),source=row['source'],period=row['period'],checked=False)
+                    detail=db.execute('SELECT unit,direction FROM criteria WHERE code=?',(key[1],)).fetchone()
+                    if detail is not None:
+                        for metadata in ('unit','direction'):
+                            if row.get(metadata) and row[metadata].strip()!=detail[metadata]:fail(422,f'{metadata} tidak sesuai katalog')
                     store_measurement(db,entry)
                 except (ValueError,HTTPException) as exc:
                     fail(422,f'Baris {index}: {getattr(exc,"detail",str(exc))}')
         except csv.Error as exc:
             fail(422,f'CSV tidak valid: {exc}')
         if not seen:fail(422,'CSV tidak memuat pengukuran')
+        for cid in {key[0] for key in seen}:
+            if (cid,'C2.1') in seen and (cid,'C2.2') in seen:
+                error=pedestrian_pair(db,cid,checked_only=False)
+                if error:fail(422,f'{cid}: {error}')
         dbs.set_mode(db,'field')
         dbs.audit(db,'measurements_imported',{'count':len(seen),'checked':False})
         return payload(db)
@@ -423,11 +455,8 @@ def compute_rankings():
             pending=[x['id'] for x in c if not x['identity_verified']]
             if pending:fail(422,f"Konfirmasi identitas kandidat {', '.join(pending)} terlebih dahulu (Ikhtisar lokasi → ✎ → Nama dan definisi titik sudah dikonfirmasi tim).")
         for x in c:
-            hourly=values.get((x['id'],'C2.1'))
-            peak=values.get((x['id'],'C2.2'))
-            if hourly and peak and hourly['period'].strip()==peak['period'].strip():
-                if not hourly['value']/4<=peak['value']<=hourly['value']:
-                    fail(422,f"{x['id']}: C2.2 harus antara seperempat dan total C2.1 pada periode yang sama. Perbarui data atau buat ulang simulasi.")
+            error=pedestrian_pair_error(values.get((x['id'],'C2.1')),values.get((x['id'],'C2.2')))
+            if error:fail(422,f"{x['id']}: {error}. Perbarui data atau buat ulang simulasi.")
         experts=ordered_experts(db)
         ids=[x['id'] for x in c]
         try:

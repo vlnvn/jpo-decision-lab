@@ -71,24 +71,44 @@ def test_real_user_path_with_synthetic_data(client):
         browser.close()
 
 def test_dynamic_controls_available_without_new_navigation(client):
+    def bridge(url,method='GET',payload=None):
+        response=client.request(method,url,json=json.loads(payload) if payload else None)
+        return {'ok':response.is_success,'status':response.status_code,'data':response.json()}
     with sync_playwright() as p:
         exe=os.environ.get('CHROMIUM_PATH') or shutil.which('chromium')
         browser=p.chromium.launch(headless=True,args=['--no-sandbox'],**({'executable_path':exe} if exe else {}))
         page=browser.new_page(viewport={'width':1440,'height':900})
+        page.expose_function('apiBridge',bridge)
         page.set_content(HTML)
         page.add_style_tag(content=CSS)
-        data=client.get('/api/workspace').json()
-        geo=client.get('/api/geography/jatinangor').json()
-        page.evaluate('([data,geo])=>{window.fetch=async url=>({ok:true,status:200,json:async()=>String(url).includes("geography/jatinangor")?geo:data})}',[data,geo])
+        page.evaluate("""() => {window.fetch=async(url,options={})=>{
+            const res=await window.apiBridge(url,options.method||'GET',options.body||null);
+            return {ok:res.ok,status:res.status,json:async()=>res.data};
+        }}""")
+        page.on('dialog',lambda dialog:dialog.accept())
         page.add_script_tag(content=JS)
         page.get_by_role('button',name='Kelola kandidat').click()
-        assert page.get_by_role('heading',name='Kelola kandidat').count()==1
-        page.get_by_role('button',name='Tutup').click()
+        page.locator('#candidate-create-form input[name=label]').fill('Lokasi uji browser')
+        page.get_by_role('button',name='Tambah kandidat').click()
+        page.locator('[data-action=delete-candidate][data-id=A5]').wait_for()
+        assert len(client.get('/api/workspace').json()['candidates'])==5
+        page.locator('[data-action=delete-candidate][data-id=A5]').click()
+        page.locator('[data-action=delete-candidate][data-id=A5]').wait_for(state='detached')
+        assert len(client.get('/api/workspace').json()['candidates'])==4
+        page.get_by_role('button',name='Tutup',exact=True).click()
         page.get_by_role('button',name='Data penelitian').click()
         page.get_by_role('button',name='Kelola kriteria').click()
-        assert page.get_by_role('heading',name='Kelola kriteria').count()==1
-        page.get_by_role('button',name='Tutup').click()
+        page.locator('#criterion-create-form input[name=label]').fill('Indikator uji browser')
+        page.locator('#criterion-create-form input[name=unit]').fill('unit')
+        page.locator('#criterion-create-form textarea[name=definition]').fill('Definisi pengujian browser')
+        page.get_by_role('button',name='Tambah indikator').click()
+        page.locator('[data-action=delete-criterion][data-code="C1.5"]').wait_for()
+        assert len(client.get('/api/workspace').json()['criteria'])==15
+        page.get_by_role('button',name='Tutup',exact=True).click()
         page.get_by_role('button',name='Impor CSV').click()
-        assert page.locator('input[type=file]').count()==1
+        page.locator('input[type=file]').set_input_files({'name':'test.csv','mimeType':'text/csv','buffer':b'candidate_id,criterion_code,value,origin,checked,source,period\nA1,C1.5,2,field,0,Survei uji,Periode uji\n'})
+        page.get_by_role('button',name='Impor sebagai draft').click()
+        page.locator('#csv-import-form').wait_for(state='detached')
+        assert client.get('/api/workspace').json()['measurements'][0]['code']=='C1.5'
         assert page.locator('.sidebar nav button').count()==6
         browser.close()

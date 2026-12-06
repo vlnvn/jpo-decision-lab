@@ -275,3 +275,62 @@ def test_criteria_configuration_and_csv_import(client):
     assert result.status_code==200,result.text
     assert result.json()['measurements'][0]['checked']==0
     assert client.put('/api/criteria',json={'criteria':state['criteria'],'confirm':'REPLACE_CRITERIA'}).status_code==409
+
+def test_checked_pedestrian_pair_is_transactional(client):
+    base={'candidate_id':'A1','source':'Fixture uji','period':'Satu jam','checked':True}
+    assert client.put('/api/measurements',json={**base,'code':'C2.1','value':272}).status_code==200
+    assert client.put('/api/measurements',json={**base,'code':'C2.2','value':26}).status_code==422
+    assert client.put('/api/measurements',json={**base,'code':'C2.2','value':68,'period':'Jam berbeda'}).status_code==422
+    assert len(client.get('/api/workspace').json()['measurements'])==1
+    assert client.put('/api/measurements',json={**base,'code':'C2.2','value':68}).status_code==200
+
+def test_dynamic_study_can_rank_with_smaller_matrices(client):
+    from server.mcdm import pairs
+    assert client.delete('/api/candidates/A3').status_code==200
+    assert client.delete('/api/candidates/A4').status_code==200
+    assert client.delete('/api/candidates/A1').status_code==422
+    state=client.get('/api/workspace').json()
+    rows=[c for c in state['criteria'] if c['code'] in {'C1.1','C2.1','C3.1','C4.1','C5.1'}]
+    rows.append({'code':'C1.5','group_index':0,'label':'Indikator uji','direction':'Benefit','unit':'unit','definition':'Kriteria tambahan khusus pengujian'})
+    updated=client.put('/api/criteria',json={'criteria':rows,'confirm':'REPLACE_CRITERIA'})
+    assert updated.status_code==200,updated.text
+    for i,c in enumerate(updated.json()['candidates']):
+        assert client.put('/api/candidates/'+c['id'],json={'label':c['label'],'identity_verified':True}).status_code==200
+        for criterion in rows:
+            r=client.put('/api/measurements',json={'candidate_id':c['id'],'code':criterion['code'],'value':i+1,'source':'Fixture khusus pengujian','period':'Periode uji','checked':True})
+            assert r.status_code==200,r.text
+    expert=client.post('/api/experts',json={'name':'Panel uji konfigurasi'}).json()['experts'][0]['id']
+    comparisons=[{'level':level,'i':i,'j':j,'intensity':1} for level,n in [('main',5),('local0',2)] for i,j in pairs(n)]
+    result=client.put('/api/judgments',json={'expert_id':expert,'pairs':comparisons})
+    assert result.status_code==200,result.text
+    assert result.json()['readiness']['judgments_complete']
+    ranked=rank(client)
+    assert len(ranked['runs'][0]['result']['weights']['weights'])==6
+    assert len(ranked['runs'][0]['result']['topsis']['ranked'])==2
+    added=client.post('/api/candidates',json={'label':'Titik tambahan uji'})
+    assert added.status_code==200 and added.json()['runs'][0]['stale']
+    assert client.post('/api/rankings').status_code==422
+
+def test_synthetic_peaks_hold_across_seeds(client):
+    for seed in (1,2,17,42,202611,202612,999999):
+        state=demo(client,seed)
+        for c in state['candidates']:
+            vals={m['code']:m['value'] for m in state['measurements'] if m['candidate_id']==c['id']}
+            assert vals['C2.1']/4<=vals['C2.2']<=vals['C2.1']
+
+def test_csv_rejects_unit_and_impossible_pair(client):
+    header='candidate_id,criterion_code,value,unit,origin,checked,source,period\n'
+    def load(rows):return client.post('/api/import/measurements.csv',json={'csv_text':header+rows,'confirm':'IMPORT_FIELD_MEASUREMENTS'})
+    assert load('A1,C2.1,272,orang/hari,field,0,Survei uji,Satu jam\n').status_code==422
+    assert load('A1,C2.1,272,orang/jam,field,0,Survei uji,Satu jam\nA1,C2.2,26,orang/15 menit,field,0,Survei uji,Satu jam\n').status_code==422
+    assert not client.get('/api/workspace').json()['measurements']
+
+def test_legacy_outside_verified_coordinate_is_rechecked(client):
+    from server import database
+    with database.connect() as db:
+        db.execute("UPDATE candidates SET latitude=0,longitude=0,coordinate_source='Fixture lama',coordinate_verified=1 WHERE id='A1'")
+    database.initialize()
+    state=client.get('/api/workspace').json()
+    c=next(x for x in state['candidates'] if x['id']=='A1')
+    assert not c['coordinate_verified'] and c['coordinate_source']=='Fixture lama'
+    assert state['audit'][0]['action']=='coordinate_verification_revoked'

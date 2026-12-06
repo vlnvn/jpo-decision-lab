@@ -113,8 +113,9 @@ def topsis(matrix, weights, directions):
     if m<2 or any(len(row)!=n for row in matrix) or len(directions)!=n:raise ModelError('Bentuk matriks keputusan TOPSIS tidak valid')
     if any(not isinstance(x,(int,float)) or not math.isfinite(x) or x<0 for row in matrix for x in row):raise ModelError('Nilai matriks keputusan tidak valid')
     if any(not math.isfinite(x) or x<0 for x in weights) or abs(sum(weights)-1)>1e-8:raise ModelError('Bobot TOPSIS tidak valid')
-    norms=[math.sqrt(sum(row[j]**2 for row in matrix)) for j in range(n)]
-    weighted=[[0. if norms[j]==0 else row[j]*weights[j]/norms[j] for j in range(n)] for row in matrix]
+    norms=[math.hypot(*(row[j] for row in matrix)) for j in range(n)]
+    if any(not math.isfinite(x) for x in norms):raise ModelError('Norma kolom melebihi kapasitas numerik; periksa skala satuan')
+    weighted=[[0. if norms[j]==0 else (row[j]/norms[j])*weights[j] for j in range(n)] for row in matrix]
     plus=[];minus=[]
     for j in range(n):
         vals=[row[j] for row in weighted]
@@ -127,8 +128,10 @@ def topsis(matrix, weights, directions):
         if dp+dm==0:raise ModelError('Semua alternatif identik (equal); peringkat tidak terdefinisi (undefined)')
         out.append({'candidate_index':i,'score':dm/(dp+dm),'d_plus':dp,'d_minus':dm})
     out.sort(key=lambda a:(-a['score'],a['candidate_index']))
+    group_start=0
     for idx,r in enumerate(out):
-        r['rank']=out[idx-1]['rank'] if idx and abs(out[idx-1]['score']-r['score'])<=1e-10 else idx+1
+        if abs(out[group_start]['score']-r['score'])>1e-10:group_start=idx
+        r['rank']=group_start+1
     return {'ranked':out,'ideal_positive':plus,'ideal_negative':minus,'norms':norms,'zero_norm_columns':[j for j,x in enumerate(norms) if not x]}
 
 def sensitivity(matrix, weights, directions, fraction=.10, group_sizes=GROUP_SIZES):
