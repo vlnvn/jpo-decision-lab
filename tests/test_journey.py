@@ -108,7 +108,7 @@ def test_dynamic_controls_available_without_new_navigation(client):
         page.get_by_role('button',name='Impor CSV').click()
         page.locator('input[type=file]').set_input_files({'name':'test.csv','mimeType':'text/csv','buffer':b'candidate_id,criterion_code,value,origin,checked,source,period\nA1,C1.5,2,field,0,Survei uji,Periode uji\n'})
         page.get_by_role('button',name='Impor sebagai draft').click()
-        page.locator('#csv-import-form').wait_for(state='detached')
+        page.locator('#csv-import-form').wait_for(state='hidden')
         assert client.get('/api/workspace').json()['measurements'][0]['code']=='C1.5'
         assert page.locator('.sidebar nav button').count()==6
         browser.close()
