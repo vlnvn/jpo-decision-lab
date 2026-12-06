@@ -246,7 +246,7 @@ def test_peak_consistency_and_boundary(client):
     assert client.put('/api/candidates/A1',json=point).status_code==200
 
 def test_dynamic_candidates_survive_initialize_and_demo(client):
-    from api import index as database
+    import backend as database
     response=client.post('/api/candidates',json={'label':'Lokasi tambahan uji'})
     assert response.status_code==200,response.text
     state=response.json()
@@ -285,7 +285,7 @@ def test_checked_pedestrian_pair_is_transactional(client):
     assert client.put('/api/measurements',json={**base,'code':'C2.2','value':68}).status_code==200
 
 def test_dynamic_study_can_rank_with_smaller_matrices(client):
-    from api.index import pairs
+    from backend import pairs
     assert client.delete('/api/candidates/A3').status_code==200
     assert client.delete('/api/candidates/A4').status_code==200
     assert client.delete('/api/candidates/A1').status_code==422
@@ -326,7 +326,7 @@ def test_csv_rejects_unit_and_impossible_pair(client):
     assert not client.get('/api/workspace').json()['measurements']
 
 def test_legacy_outside_verified_coordinate_is_rechecked(client):
-    from api import index as database
+    import backend as database
     with database.connect() as db:
         db.execute("UPDATE candidates SET latitude=0,longitude=0,coordinate_source='Fixture lama',coordinate_verified=1 WHERE id='A1'")
     database.initialize()

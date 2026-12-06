@@ -8,14 +8,14 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
-HTML=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
-CSS = re.search(r'<style>(.*?)</style>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
-JS = re.search(r'<script>(.*?)</script>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+HTML=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'frontend.html').read_text(encoding='utf-8')),flags=re.S)
+CSS = re.search(r'<style>(.*?)</style>', (ROOT/'frontend.html').read_text(encoding='utf-8'), re.S).group(1)
+JS = re.search(r'<script>(.*?)</script>', (ROOT/'frontend.html').read_text(encoding='utf-8'), re.S).group(1)
 GEO=json.loads((ROOT/'web/data/jatinangor.geojson').read_text(encoding='utf-8'))
 
 
 def test_user_facing_copy_has_no_duplicate_brand_headers_or_false_institutional_credit():
-    index=(ROOT/'web/index.html').read_text(encoding='utf-8')
+    index=(ROOT/'frontend.html').read_text(encoding='utf-8')
     assert 'Universitas Padjadjaran' not in index
     assert 'Studi Jatinangor <span' not in index
     assert '<footer>' not in index

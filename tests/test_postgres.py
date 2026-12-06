@@ -2,8 +2,8 @@
 import os
 import pytest
 from fastapi.testclient import TestClient
-from api.index import app
-from api import index as database
+from backend import app
+import backend as database
 
 pytestmark=pytest.mark.skipif(not os.environ.get('JPO_DATABASE_URL'),reason='CI PostgreSQL service not configured')
 

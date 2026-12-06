@@ -1,6 +1,6 @@
 import math
 import pytest
-from api.index import consistency,calculate_weights,topsis,ModelError,sensitivity,RI,LEVELS,GROUP_SIZES,pairs
+from backend import consistency,calculate_weights,topsis,ModelError,sensitivity,RI,LEVELS,GROUP_SIZES,pairs
 
 def test_cr_consistent_reciprocal():
     base=[4.,2.,1.,1.,.5]
@@ -41,14 +41,14 @@ def test_sensitivity_deterministic():
 
 def test_tfn_upper_bound_is_triangular():
     # Saaty 9 must stay a triangle (8,9,9), consistent with docs/METHOD.md.
-    from api.index import tfn
+    from backend import tfn
     assert tfn(9)==(8.,9.,9.)
     assert tfn(-9)==pytest.approx((1/9,1/9,1/8))
     assert tfn(1)==(1.,1.,1.) and tfn(3)==(2.,3.,4.)
 
 def test_buckley_two_by_two_hand_computed():
     # Intensity 3 -> TFN (2,3,4). Row geometric means: (sqrt2, sqrt3, 2) and (1/2, 1/sqrt3, 1/sqrt2).
-    from api.index import fuzzy_level_weights,judgment_matrix
+    from backend import fuzzy_level_weights,judgment_matrix
     w,_=fuzzy_level_weights([judgment_matrix(2,{(0,1):3},True)])
     r0=(math.sqrt(2),math.sqrt(3),2.);r1=(.5,1/math.sqrt(3),1/math.sqrt(2))
     sl,sm,su=r0[0]+r1[0],r0[1]+r1[1],r0[2]+r1[2]
@@ -70,17 +70,17 @@ def test_incomplete_matrix_names_expert_and_level():
         calculate_weights([{'name':'Panel A','judgments':judg}])
 
 def test_leave_one_out_shape():
-    from api.index import leave_one_out
+    from backend import leave_one_out
     out=leave_one_out([[10,1],[6,4],[5,5],[1,10]],[.5,.5],['Benefit','Cost'])
     assert len(out)==4 and all(len(x['order'])==3 for x in out)
     assert all(x['removed_index'] not in x['order'] for x in out)
 
 def test_spearman_bounds():
-    from api.index import spearman
+    from backend import spearman
     assert spearman({'a':1,'b':2,'c':3},{'a':1,'b':2,'c':3})==1
     assert spearman({'a':1,'b':2,'c':3},{'a':3,'b':2,'c':1})==-1
 def test_ties_and_undefined_leave_one_out():
-    from api.index import leave_one_out,spearman
+    from backend import leave_one_out,spearman
     result=leave_one_out([[1],[1],[2]],[1],['Benefit'])
     assert result[2]['status']=='undefined'
     assert result[0]['reversals']==[]

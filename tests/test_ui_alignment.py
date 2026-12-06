@@ -10,9 +10,9 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
-HTML=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>', '', re.sub(r'<link[^>]+rel="stylesheet"[^>]*>', '', (ROOT/'web/index.html').read_text(encoding='utf-8')), flags=re.S)
-CSS = re.search(r'<style>(.*?)</style>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
-JS = re.search(r'<script>(.*?)</script>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+HTML=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>', '', re.sub(r'<link[^>]+rel="stylesheet"[^>]*>', '', (ROOT/'frontend.html').read_text(encoding='utf-8')), flags=re.S)
+CSS = re.search(r'<style>(.*?)</style>', (ROOT/'frontend.html').read_text(encoding='utf-8'), re.S).group(1)
+JS = re.search(r'<script>(.*?)</script>', (ROOT/'frontend.html').read_text(encoding='utf-8'), re.S).group(1)
 GEO=json.loads((ROOT/'web/data/jatinangor.geojson').read_text(encoding='utf-8'))
 
 

@@ -13,9 +13,9 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>', '', re.sub(r'<link[^>]+rel="stylesheet"[^>]*>', '', (ROOT / 'web/index.html').read_text(encoding='utf-8')), flags=re.S)
-CSS = re.search(r'<style>(.*?)</style>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
-JS = re.search(r'<script>(.*?)</script>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+HTML = re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>', '', re.sub(r'<link[^>]+rel="stylesheet"[^>]*>', '', (ROOT / 'frontend.html').read_text(encoding='utf-8')), flags=re.S)
+CSS = re.search(r'<style>(.*?)</style>', (ROOT/'frontend.html').read_text(encoding='utf-8'), re.S).group(1)
+JS = re.search(r'<script>(.*?)</script>', (ROOT/'frontend.html').read_text(encoding='utf-8'), re.S).group(1)
 GEOMETRY = json.loads((ROOT / 'web/data/jatinangor.geojson').read_text(encoding='utf-8'))
 
 
@@ -26,8 +26,8 @@ def test_no_keyless_carto_dependency():
     assert 'https://tiles.openfreemap.org/styles/positron' in text
     assert 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' in text
     assert 'API KEY REQUIRED' not in text
-    assert 'maplibre-gl-leaflet' in (ROOT / 'web/index.html').read_text(encoding='utf-8')
-    assert not any('workspace.css' in line for line in (ROOT / 'web/index.html').read_text(encoding='utf-8').splitlines())
+    assert 'maplibre-gl-leaflet' in (ROOT / 'frontend.html').read_text(encoding='utf-8')
+    assert not any('workspace.css' in line for line in (ROOT / 'frontend.html').read_text(encoding='utf-8').splitlines())
 
 
 def test_basemap_controls_and_unverified_locations(client):
