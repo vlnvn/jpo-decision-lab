@@ -5,6 +5,7 @@ Changes to this catalog are a research-method change, not a UI customization.
 """
 from __future__ import annotations
 
+# Lima kelompok adalah struktur metode paper, bukan observasi; katalog ini menjadi baseline dan referensi pemulihan.
 GROUPS = ["Keselamatan", "Kebutuhan Pejalan Kaki", "Aksesibilitas", "Kelayakan Teknis", "Ekonomi"]
 CANDIDATES = [
     ("A1", "Area Unpad/BNI"),
@@ -13,6 +14,7 @@ CANDIDATES = [
     ("A4", "GKPN/IPDN — identitas titik belum dikonfirmasi"),
 ]
 # group is 0-based; direction is the direction of priority to investigate, not desirability.
+# Tuple: kode, indeks kelompok, nama, arah prioritas, satuan, definisi pengukuran. Urutan menentukan kolom bobot global.
 CRITERIA = [
  ("C1.1",0,"Riwayat kecelakaan pedestrian","Benefit","kejadian/tahun","Kejadian dalam ruang dan periode yang konsisten; sumber resmi"),
  ("C1.2",0,"Kecepatan kendaraan","Benefit","km/jam","Rata-rata atau persentil dari survei/perangkat terkalibrasi"),
@@ -53,6 +55,7 @@ REFERENCE_AREAS = [
 ]
 
 PAPER_TITLE = "Model Pendukung Keputusan untuk Memprioritaskan Lokasi Jembatan Penyeberangan Orang di Jatinangor"
+# Rujukan menjelaskan asal definisi/konteks; referensi regulasi dan anggaran bukan pengukuran semua indikator lokal.
 PAPER_SOURCE = "Manuskrip kelompok, halaman 5–7, Tabel II dan Bagian IV–V"
 REFERENCES = [
  {"id":"paper","label":"Paper kelompok — Tabel II","url":None,"role":"Definisi kriteria dan kandidat"},

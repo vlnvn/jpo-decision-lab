@@ -22,6 +22,7 @@ from .mcdm import (calculate_weights,topsis,sensitivity,leave_one_out,spearman,l
                    ModelError,LEVELS,LEVEL_NAMES,level_size)
 
 ROOT=Path(__file__).resolve().parents[1]
+# Lifespan memastikan skema dan katalog tersedia sebelum FastAPI menerima request; initialize aman dipanggil ulang.
 @asynccontextmanager
 async def lifespan(_app:FastAPI):
     dbs.initialize()
@@ -35,6 +36,7 @@ FIELD_LABELS={'value':'Nilai','source':'Sumber data','period':'Periode','label':
     'speed_kmh':'Kecepatan','latitude':'Lintang','longitude':'Bujur','coordinate_source':'Sumber koordinat',
     'note':'Catatan','intensity':'Intensitas','candidate_id':'Kandidat','code':'Kode kriteria','confirm':'Konfirmasi'}
 
+# Pemetaan error Pydantic ke pesan UI; kode HTTP 422 tetap dipertahankan agar client dapat membedakan input tidak valid.
 def _validation_text(err):
     loc=[str(x) for x in err.get('loc',()) if x not in ('body',) and not isinstance(x,int)]
     field=FIELD_LABELS.get(loc[-1],loc[-1]) if loc else None
@@ -57,6 +59,7 @@ async def validation_handler(_request:Request,exc:RequestValidationError):
 
 def fail(code,message):raise HTTPException(status_code=code,detail=message)
 
+# Nilai non-finite tidak boleh masuk perhitungan atau serialisasi JSON. Validasi domain spesifik dilakukan terpisah.
 def number(v):
     if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v):fail(422,'Nilai harus berupa angka yang valid')
     return float(v)
@@ -78,6 +81,7 @@ class CandidateUpdate(BaseModel):
     coordinate_verified:bool=False
     note:str=Field(default='',max_length=700)
     @model_validator(mode='after')
+    # Identitas kandidat dan verifikasi titik adalah dua status berbeda. Koordinat draft boleh disimpan tanpa dianggap terverifikasi.
     def validate_map(self):
         if (self.latitude is None)!=(self.longitude is None):raise ValueError('Lintang dan bujur harus diisi bersamaan')
         if self.latitude is not None and not (-90<=self.latitude<=90 and -180<=self.longitude<=180):raise ValueError('Koordinat di luar rentang')
@@ -89,6 +93,7 @@ class CandidateUpdate(BaseModel):
 class CandidateCreate(BaseModel):
     label:str=Field(min_length=3,max_length=110)
 
+# Kode mengikat subkriteria pada salah satu dari lima kelompok paper; definisi, satuan dan arah disimpan bersama.
 class CriterionDefinition(BaseModel):
     code:str=Field(pattern=r'^C[1-5]\.[1-9][0-9]?$')
     group_index:int=Field(ge=0,le=4)
@@ -105,6 +110,7 @@ class CriterionDefinition(BaseModel):
             setattr(self,name,value)
         return self
 
+# Konfirmasi literal mencegah pergantian katalog tidak sengaja; bukan autentikasi atau otorisasi.
 class CriteriaConfig(BaseModel):
     criteria:list[CriterionDefinition]=Field(min_length=5,max_length=45)
     confirm:Literal['REPLACE_CRITERIA']
@@ -113,6 +119,7 @@ class CSVImport(BaseModel):
     csv_text:str=Field(min_length=1,max_length=2_000_000)
     confirm:Literal['IMPORT_FIELD_MEASUREMENTS']
 
+# Satu pengukuran per pasangan kandidat/kriteria. checked adalah pernyataan review pengguna, bukan bukti pengukuran benar.
 class MeasurementUpdate(BaseModel):
     candidate_id:str
     code:str
@@ -156,6 +163,7 @@ class ObservationInput(BaseModel):
     def valid_period(self):
         for field in ('pedestrians_hour','peak_15min','vehicles_hour'):
             if getattr(self,field)!=int(getattr(self,field)):raise ValueError(f'{FIELD_LABELS[field]} harus bilangan bulat')
+        # Puncak adalah maksimum empat interval 15 menit dalam satu jam yang sama: ceil(total/4) <= puncak <= total.
         if self.peak_15min>self.pedestrians_hour:raise ValueError('Puncak 15 menit tidak boleh melebihi total penyeberang per jam')
         if self.peak_15min*4<self.pedestrians_hour:raise ValueError('Puncak 15 menit minimal seperempat total penyeberang per jam (jendela yang sama)')
         if self.calibrated and self.speed_kmh is None:raise ValueError('Tanda kalibrasi memerlukan nilai kecepatan')
@@ -168,14 +176,17 @@ class ResetRequest(BaseModel):
 def all_rows(db,table,order='rowid'):
     return [dict(r) for r in db.execute(f'SELECT * FROM {table} ORDER BY {order}')]
 
+# Ukuran hierarki diambil dari katalog aktif, bukan jumlah subkriteria bawaan paper.
 def group_sizes_for(db):
     rows=all_rows(db,'criteria','group_index,code')
     return [sum(r['group_index']==i for r in rows) for i in range(len(GROUPS))]
 
+# Generator hanya mengenal definisi dan distribusi asumsi asli; katalog kustom harus memakai input pengguna.
 def paper_catalog(db):
     rows=all_rows(db,'criteria','group_index,code')
     return [tuple(r[k] for k in ('code','group_index','label','direction','unit','definition')) for r in rows]==CRITERIA
 
+# SHA-256 atas input terurut menandai hasil lama sebagai stale setelah perubahan. Ini bukan tanda tangan atau audit anti-tamper.
 def dataset_fingerprint(db):
     snapshot={table:all_rows(db,table,order) for table,order in [
       ('candidates','id'),('criteria','group_index,code'),('measurements','candidate_id,code'),('experts','id'),('judgments','expert_id,level,pair_i,pair_j')]}
@@ -184,6 +195,7 @@ def dataset_fingerprint(db):
     for c in snapshot['measurements']:c.pop('updated_at',None)
     return hashlib.sha256(json.dumps(snapshot,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 
+# Snapshot workspace merupakan sumber data UI. Perhitungan status kesiapan berasal dari record aktif, bukan angka hardcoded.
 def payload(db,compact=False):
     candidates=all_rows(db,'candidates','id')
     criteria=all_rows(db,'criteria','group_index,code')
@@ -194,6 +206,7 @@ def payload(db,compact=False):
     rows=db.execute('SELECT id,created_at,mode,dataset_hash,result_json FROM runs ORDER BY id DESC LIMIT 10').fetchall()
     fingerprint=dataset_fingerprint(db)
     runs=[{'id':r['id'],'created_at':r['created_at'],'mode':r['mode'],'dataset_hash':r['dataset_hash'], 'stale':r['dataset_hash']!=fingerprint,'result':json.loads(r['result_json'])} for r in rows]
+    # Draft tidak ikut matriks keputusan. Nilai nol yang sudah diperiksa tetap dihitung sebagai data tersedia.
     complete={(r['candidate_id'],r['code']) for r in measures if r['checked']}
     mode=dbs.mode(db)
     judgment_status=[]
@@ -202,6 +215,7 @@ def payload(db,compact=False):
         levels=[level_status(e['judgments'][lev],lev,sizes) for lev in LEVELS]
         judgment_status.append({'expert_id':e['id'],'levels':levels,
             'complete':all(s['complete'] for s in levels),'consistent':all(s['consistent'] for s in levels)})
+    # Jumlah sel yang wajib tersedia = jumlah alternatif x jumlah subkriteria. Status baseline tidak otomatis berarti hasilnya mutakhir.
     readiness={'measured':len(complete),'expected':len(candidates)*len(criteria), 'complete':len(complete)==len(candidates)*len(criteria), 'experts':len(experts), 'mode':mode,'coordinates_verified':sum(c['coordinate_verified'] for c in candidates),'identities_verified':sum(c['identity_verified'] for c in candidates),
                'identities_required':mode=='field','judgments_complete':bool(judgment_status) and all(s['complete'] and s['consistent'] for s in judgment_status),
                'has_baseline':bool(rows)}
@@ -211,6 +225,7 @@ def payload(db,compact=False):
 
 @app.get('/api/health')
 def health():
+    # Health check menguji koneksi database, bukan sekadar proses HTTP; mode ephemeral tetap dapat sehat tanpa persisten.
     storage=dbs.storage_mode()
     status={'service':'jpo-decision-lab','status':'ok','version':'2.0.0','storage':storage,'persistent':storage!='ephemeral'}
     try:
@@ -237,6 +252,7 @@ def workspace():
     with dbs.connect() as db:return payload(db)
 
 @app.post('/api/workspace/demo')
+# Demo bersifat destruktif terhadap data penelitian saat ini; seluruh penggantian dilakukan dalam satu transaksi.
 def generate_demo(data:DemoRequest):
     if os.environ.get('JPO_ENV','development')=='production':fail(403,'Skenario sintetis dinonaktifkan pada mode produksi')
     with dbs.connect() as db:
@@ -245,6 +261,7 @@ def generate_demo(data:DemoRequest):
         return payload(db)
 
 @app.post('/api/workspace/clear')
+# Reset menghapus data penelitian dan hasil, tetapi mempertahankan konfigurasi kandidat/kriteria dan riwayat audit.
 def clear(data:ResetRequest):
     with dbs.connect() as db:
         for table in ('observations','runs','judgments','experts','measurements'):
@@ -261,6 +278,7 @@ def create_candidate(data:CandidateCreate):
         if dbs.mode(db)=='synthetic':fail(409,'Kosongkan skenario simulasi sebelum mengubah kandidat')
         if db.execute('SELECT 1 FROM candidates WHERE lower(label)=lower(?)',(name,)).fetchone():fail(409,'Nama kandidat sudah digunakan')
         if len(all_rows(db,'candidates'))>=100:fail(422,'Maksimal 100 alternatif dalam satu kajian')
+        # ID kandidat monotonik agar ID yang telah dihapus tidak dipakai ulang dan mengacaukan referensi hasil historis.
         row=db.execute("SELECT value FROM settings WHERE key='candidate_sequence'").fetchone()
         n=int(row[0])+1
         cid=f'A{n}'
@@ -275,6 +293,7 @@ def remove_candidate(candidate_id:str):
         if dbs.mode(db)=='synthetic':fail(409,'Kosongkan skenario simulasi sebelum mengubah kandidat')
         if not db.execute('SELECT 1 FROM candidates WHERE id=?',(candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
         if len(all_rows(db,'candidates'))<=2:fail(422,'TOPSIS memerlukan minimal dua kandidat')
+        # Hapus data dependen sebelum kandidat untuk memenuhi foreign key; snapshot ranking lama tetap tersimpan.
         db.execute('DELETE FROM observations WHERE candidate_id=?',(candidate_id,))
         db.execute('DELETE FROM measurements WHERE candidate_id=?',(candidate_id,))
         db.execute('DELETE FROM candidates WHERE id=?',(candidate_id,))
@@ -285,12 +304,15 @@ def remove_candidate(candidate_id:str):
 def replace_criteria(data:CriteriaConfig):
     rows=data.criteria
     if len({r.code for r in rows})!=len(rows):fail(422,'Kode kriteria harus unik')
+    # Batas 1-9 subkriteria per kelompok sesuai cakupan tabel RI. Lima kelompok paper tetap dipertahankan.
     if any(not 1<=sum(r.group_index==i for r in rows)<=9 for i in range(len(GROUPS))):fail(422,'Setiap kelompok membutuhkan 1–9 subkriteria (batas tabel RI)')
+    # Kode bawaan tidak boleh dipakai ulang untuk definisi lain karena validator dan observasi mengenali semantik kode tersebut.
     original={r[0]:r for r in CRITERIA}
     for r in rows:
         if r.code in original and tuple(getattr(r,k) for k in ('code','group_index','label','direction','unit','definition'))!=original[r.code]:
             fail(422,'Definisi kode asli paper tidak boleh diubah. Gunakan kode baru untuk indikator alternatif.')
     with dbs.connect() as db:
+        # Perbandingan pakar disimpan berdasarkan indeks posisi. Mengubah katalog saat ada judgment dapat menggeser arti pasangan.
         if dbs.mode(db)!='empty' or any(all_rows(db,t) for t in ('measurements','experts','judgments','observations','runs')):
             fail(409,'Ekspor dan kosongkan data penelitian terlebih dahulu sebelum mengubah struktur kriteria')
         db.execute('DELETE FROM criteria')
@@ -308,6 +330,7 @@ def update_candidate(candidate_id:str,data:CandidateUpdate):
         dbs.audit(db,'candidate_changed',{'id':candidate_id,'has_verified_coordinate':data.coordinate_verified})
         return payload(db)
 
+# Validasi semantik Tabel II dipakai oleh input manual dan impor CSV. Kriteria kustom tidak mewarisi aturan kode asli.
 def validate_measurement(data:MeasurementUpdate):
     val=number(data.value)
     if data.code in ('C4.2','C4.3') and (int(val)!=val or not 1<=val<=5):
@@ -322,6 +345,7 @@ def validate_measurement(data:MeasurementUpdate):
         fail(422,'Sumber data (minimal 4 karakter) dan periode (minimal 3 karakter) wajib diisi')
     return val
 
+# Cek lintas kolom setelah kedua nilai tersedia. Kesamaan teks periode diperlukan, tetapi bukan verifikasi waktu survei independen.
 def pedestrian_pair_error(hourly,peak):
     if hourly is None or peak is None:return None
     if hourly['period'].strip()!=peak['period'].strip():
@@ -335,6 +359,7 @@ def pedestrian_pair(db,candidate_id,checked_only=True):
     values={r['code']:r for r in rows if not checked_only or r['checked']}
     return pedestrian_pair_error(values.get('C2.1'),values.get('C2.2'))
 
+# Upsert pada primary key komposit membuat pengeditan memperbarui satu sel, bukan membuat duplikat.
 def store_measurement(db,data):
     val=validate_measurement(data)
     if not db.execute('SELECT 1 FROM candidates WHERE id=?',(data.candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
@@ -347,6 +372,7 @@ def update_measurement(data:MeasurementUpdate):
     with dbs.connect() as db:
         if dbs.mode(db)=='synthetic':fail(409,'Skenario simulasi sedang aktif. Kosongkan data sebelum mengisi data lapangan.')
         store_measurement(db,data)
+        # Cek setelah upsert dalam transaksi yang sama; HTTPException menyebabkan rollback bila pasangan tidak konsisten.
         if data.code in ('C2.1','C2.2') and data.checked:
             error=pedestrian_pair(db,data.candidate_id)
             if error:fail(422,error+'; tinjau pasangan nilai atau tandai draft terlebih dahulu')
@@ -356,6 +382,7 @@ def update_measurement(data:MeasurementUpdate):
 
 @app.post('/api/import/measurements.csv')
 def import_measurements(data:CSVImport):
+    # Kontrak CSV menerima kolom tambahan, tetapi provenance dan kunci sel wajib ada; ukuran dan baris dibatasi.
     required={'candidate_id','criterion_code','value','origin','checked','source','period'}
     with dbs.connect() as db:
         if dbs.mode(db)=='synthetic':fail(409,'Kosongkan data sintetis sebelum impor data lapangan')
@@ -372,6 +399,7 @@ def import_measurements(data:CSVImport):
                 seen.add(key)
                 if row['origin']!='field' or row['checked'] not in ('0','1'):fail(422,f'Baris {index}: origin wajib field dan checked wajib 0 atau 1')
                 try:
+                    # Impor tidak mempercayai flag review dari file: semua nilai masuk sebagai draft meskipun checked=1 di CSV.
                     entry=MeasurementUpdate(candidate_id=key[0],code=key[1],value=float(row['value']),source=row['source'],period=row['period'],checked=False)
                     detail=db.execute('SELECT unit,direction FROM criteria WHERE code=?',(key[1],)).fetchone()
                     if detail is not None:
@@ -383,11 +411,13 @@ def import_measurements(data:CSVImport):
         except csv.Error as exc:
             fail(422,f'CSV tidak valid: {exc}')
         if not seen:fail(422,'CSV tidak memuat pengukuran')
+        # Validasi pasangan lengkap setelah semua baris ditulis supaya urutan baris CSV tidak memengaruhi hasil validasi.
         for cid in {key[0] for key in seen}:
             if (cid,'C2.1') in seen and (cid,'C2.2') in seen:
                 error=pedestrian_pair(db,cid,checked_only=False)
                 if error:fail(422,f'{cid}: {error}')
         dbs.set_mode(db,'field')
+        # Audit dan semua upsert baru commit jika seluruh file lolos; satu baris gagal membatalkan keseluruhan impor.
         dbs.audit(db,'measurements_imported',{'count':len(seen),'checked':False})
         return payload(db)
 
@@ -418,6 +448,7 @@ def update_judgments(data:JudgmentBatch):
     with dbs.connect() as db:
         if dbs.mode(db)=='synthetic':fail(409,'Skenario simulasi sedang aktif; penilaian simulasi tidak dapat diubah')
         if not db.execute('SELECT 1 FROM experts WHERE id=?',(data.expert_id,)).fetchone():fail(404,'Penilai tidak ditemukan')
+        # Validasi seluruh batch sebelum penulisan. Hanya pasangan i<j yang sah karena matriks resiprokal dibentuk oleh engine.
         for x in data.pairs:
             if x.level not in LEVELS:fail(422,'Matriks perbandingan tidak dikenal')
             if not (0<=x.i<x.j<level_size(x.level,group_sizes_for(db))):fail(422,'Indeks pasangan di luar rentang')
@@ -431,6 +462,7 @@ def update_judgments(data:JudgmentBatch):
                                           'cleared':sum(x.intensity is None for x in data.pairs)})
         return payload(db)
 
+# Bentuk judgment dari tabel relasional menjadi mapping per pakar, level, dan pasangan (i,j) yang dipakai mcdm.py.
 def ordered_experts(db):
     ex=all_rows(db,'experts','id');rows=all_rows(db,'judgments','expert_id,level,pair_i,pair_j')
     for e in ex:
@@ -441,19 +473,23 @@ def ordered_experts(db):
     return ex
 
 @app.post('/api/rankings')
+# Orkestrator ranking: validasi input -> Fuzzy AHP dan CR -> TOPSIS -> robustness -> simpan snapshot dan audit atomik.
 def compute_rankings():
     with dbs.connect() as db:
         c=all_rows(db,'candidates','id');criteria=all_rows(db,'criteria','group_index,code')
         measurements=all_rows(db,'measurements','candidate_id,code')
+        # Gunakan sel yang sudah ditinjau saja; matriks harus lengkap, tanpa imputasi nilai yang hilang.
         values={(r['candidate_id'],r['code']):r for r in measurements if r['checked']}
         if dbs.mode(db) not in ('synthetic','field'):fail(422,'Belum ada data. Mulai simulasi atau isi data penelitian terlebih dahulu.')
         missing=[f"{x['id']}/{cr['code']}" for x in c for cr in criteria if (x['id'],cr['code']) not in values]
         if missing:
             more=f' dan {len(missing)-8} lainnya' if len(missing)>8 else ''
             fail(422,f"Data belum lengkap: {len(missing)} dari {len(c)*len(criteria)} nilai belum diisi atau belum ditandai diperiksa ({', '.join(missing[:8])}{more}).")
+        # Konfirmasi definisi kandidat diwajibkan pada data lapangan; koordinat bukan input numerik langsung TOPSIS.
         if dbs.mode(db)=='field':
             pending=[x['id'] for x in c if not x['identity_verified']]
             if pending:fail(422,f"Konfirmasi identitas kandidat {', '.join(pending)} terlebih dahulu (Ikhtisar lokasi → ✎ → Nama dan definisi titik sudah dikonfirmasi tim).")
+        # Validasi ulang invariant sebelum ranking untuk mendeteksi data lama yang mendahului pemeriksaan lintas kolom.
         for x in c:
             error=pedestrian_pair_error(values.get((x['id'],'C2.1')),values.get((x['id'],'C2.2')))
             if error:fail(422,f"{x['id']}: {error}. Perbarui data atau buat ulang simulasi.")
@@ -461,13 +497,16 @@ def compute_rankings():
         ids=[x['id'] for x in c]
         try:
             weights=calculate_weights(experts,group_sizes_for(db))
+            # Baris = kandidat, kolom = kriteria dalam urutan group_index,code; urutan yang sama dipakai untuk bobot dan arah.
             matrix=[[values[x['id'],cr['code']]['value'] for cr in criteria] for x in c]
             directions=[cr['direction'] for cr in criteria]
             rank=topsis(matrix,weights['weights'],directions)
+            # AHP konvensional menjadi pembanding metode, bukan pengukuran akurasi terhadap ground truth.
             comparison=topsis(matrix,weights['crisp_weights'],directions)
             sens=sensitivity(matrix,weights['weights'],directions,group_sizes=group_sizes_for(db))
             loo=leave_one_out(matrix,weights['weights'],directions)
         except (ValueError,OverflowError,ZeroDivisionError) as exc:fail(422,str(exc))
+        # Engine memakai indeks numerik; API mengembalikan ID kandidat stabil agar frontend tidak bergantung urutan tampilan.
         for rs in (rank,comparison):
             for record in rs['ranked']:record['candidate_id']=ids[record['candidate_index']]
         for s in sens:
@@ -475,6 +514,7 @@ def compute_rankings():
         for item in loo:
             item['removed_id']=ids[item['removed_index']];item['order_ids']=[ids[i] for i in item['order']]
             item['reversal_ids']=[[ids[a],ids[b]] for a,b in item['reversals']]
+        # Flag kelayakan adalah peringatan non-kompensatoris, bukan penghapusan kandidat dari ranking.
         feasibility=[]
         for x in c:
             reasons=[text for code,rule,text in FEASIBILITY_RULES if (x['id'],code) in values and rule(values[x['id'],code]['value'])]
@@ -484,6 +524,7 @@ def compute_rankings():
         change=None
         if previous:
             old={r['candidate_id']:r for r in json.loads(previous['result_json'])['topsis']['ranked']}
+            # Perbandingan historis hanya dilakukan jika himpunan alternatif dan urutan kode kriteria sama.
             if set(old)==set(ids) and json.loads(previous['result_json'])['decision_matrix']['criteria']==[cr['code'] for cr in criteria]:
                 new_pos={r['candidate_id']:r['rank'] for r in rank['ranked']}
                 old_pos={r['candidate_id']:r['rank'] for r in old.values()}
@@ -491,6 +532,7 @@ def compute_rankings():
                        'rank_change':old[r['candidate_id']]['rank']-r['rank'],'previous_score':old[r['candidate_id']]['score'],
                        'score_change':r['score']-old[r['candidate_id']]['score']} for r in rank['ranked']]
                 leader_changed={k for k,v in new_pos.items() if v==1}!={k for k,v in old_pos.items() if v==1}
+                # Stabil relatif adalah aturan implementasi (pemimpin sama, pergeseran maksimum satu), bukan bukti ketepatan empiris.
                 max_shift=max(abs(r['rank_change']) for r in rows)
                 change={'previous_run_id':previous['id'],'rows':rows,'spearman':spearman(old_pos,new_pos),
                         'leader_changed':leader_changed,'max_rank_shift':max_shift,
@@ -498,6 +540,7 @@ def compute_rankings():
         # Observation periods across alternatives must be examined, particularly
         # after asynchronous IoT updates. The research protocol requires
         # matched sampling windows before an engineering interpretation.
+        # Perbedaan periode antaralternatif dicatat sebagai peringatan komparabilitas; string yang sama bukan bukti jadwal identik.
         period_warnings=[]
         for cr in criteria:
             periods={values[x['id'],cr['code']]['period'].strip() for x in c}
@@ -511,6 +554,7 @@ def compute_rankings():
                 'type':'SIMULATION' if dbs.mode(db)=='synthetic' else 'FIELD_UNVALIDATED',
                 'disclaimer':'Prioritas kajian lanjutan, bukan rekomendasi konstruksi',
                 'methods':'Buckley fuzzy geometric mean / centroid / normalized vector TOPSIS'}
+        # Snapshot menyimpan matriks, bobot, hasil diagnostik, definisi dan hash input dalam transaksi yang sama.
         hash_=dataset_fingerprint(db)
         cur=db.execute('INSERT INTO runs(created_at,mode,dataset_hash,result_json) VALUES(?,?,?,?)',(
           dbs.now(),dbs.mode(db),hash_,json.dumps(result,ensure_ascii=False)))
@@ -518,6 +562,7 @@ def compute_rankings():
         return payload(db)
 
 @app.post('/api/observations')
+# Pencatatan agregat manual tidak langsung mengubah matriks keputusan. Tidak ada kamera atau pipeline CV yang berjalan di sini.
 def observe(data:ObservationInput):
     with dbs.connect() as db:
         if not db.execute('SELECT 1 FROM candidates WHERE id=?',(data.candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
@@ -533,16 +578,20 @@ def observe(data:ObservationInput):
         return payload(db)
 
 @app.post('/api/observations/{observation_id}/apply')
+# Penerapan eksplisit memutakhirkan indikator terkait; hasil baseline menjadi stale sampai dihitung ulang oleh pengguna.
 def apply_observation(observation_id:int):
     with dbs.connect() as db:
         obs=db.execute('SELECT * FROM observations WHERE id=?',(observation_id,)).fetchone()
         if obs is None:fail(404,'Observasi tidak ditemukan')
+        # Tolak penerapan berulang agar satu observasi tidak diterapkan dua kali. Pemeriksaan dan update berada dalam satu transaksi.
         if obs['applied']:fail(409,'Observasi ini sudah diterapkan')
         if obs['origin']!=('synthetic' if dbs.mode(db)=='synthetic' else 'field'):fail(409,'Observasi berasal dari workspace lain')
         if not obs['pedestrians_hour']/4<=obs['peak_15min']<=obs['pedestrians_hour']:fail(422,'Observasi lama tidak konsisten; catat ulang dengan jendela waktu yang sama')
         origin=obs['origin']
         updates=[('C1.3',obs['vehicles_hour']),('C2.1',obs['pedestrians_hour']),('C2.2',obs['peak_15min'])]
+        # Kecepatan hanya digunakan bila nilai tersedia dan pengguna menyatakan instrumen terkalibrasi; aplikasi tidak menguji alat.
         if obs['calibrated'] and obs['speed_kmh'] is not None:updates.append(('C1.2',obs['speed_kmh']))
+        # Katalog dapat dikustomisasi; jangan menulis indikator observasi yang tidak aktif.
         updates=[(code,val) for code,val in updates if db.execute('SELECT 1 FROM criteria WHERE code=?',(code,)).fetchone()]
         if not updates:fail(409,'Tidak ada indikator observasi yang aktif dalam konfigurasi kriteria')
         for code,val in updates:
@@ -554,6 +603,7 @@ def apply_observation(observation_id:int):
 
 def csv_measurements(rows, candidates, criteria):
     """CSV export of the current SQLite workspace, with each row's actual provenance."""
+    # Gabungkan metadata katalog dengan record aktual; ekspor tidak menciptakan nilai untuk sel yang kosong.
     names={c['id']:c['label'] for c in candidates}
     info={c['code']:c for c in criteria}
     out=io.StringIO(newline='')
@@ -583,6 +633,7 @@ def export_measurement_csv():
             'Cache-Control':'no-store'})
 
 @app.get('/api/export')
+# JSON merupakan snapshot aplikasi (hasil terbaru dan audit terbatas), bukan backup database lengkap atau mekanisme restore.
 def export():
     with dbs.connect() as db:
         data=payload(db);data['exported_at']=dbs.now()

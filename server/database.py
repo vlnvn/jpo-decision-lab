@@ -11,11 +11,14 @@ from .postgres import Connection as PostgresConnection, schema_for_postgres
 from .geography import covers as district_covers
 
 PROJECT_ROOT=Path(__file__).resolve().parents[1]
+# Path lokal dapat diganti melalui environment; file SQLite penelitian tidak termasuk source code.
 DB_PATH=Path(os.environ.get("JPO_DATABASE", str(PROJECT_ROOT/"data"/"jpo.sqlite3")))
 
+# Simpan waktu UTC agar konsisten lintas mesin; konversi WIB dilakukan di frontend.
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
+# Prioritas DSN PostgreSQL, lalu fallback sementara Vercel, terakhir SQLite lokal. Persistensi bukan isolasi pengguna.
 def storage_mode():
     if os.environ.get('JPO_DATABASE_URL','').strip():
         return 'postgresql'
@@ -31,6 +34,7 @@ def connect():
         from psycopg.rows import dict_row
         # Single study workspace: serialize transactions (including reads used
         # for snapshots) across server instances; this is not user isolation.
+        # Advisory lock per transaksi menyelaraskan operasi workspace lintas instance; lock lepas saat commit/rollback.
         with psycopg.connect(dsn,row_factory=dict_row,connect_timeout=10) as connection:
             connection.execute("SET LOCAL lock_timeout = '10s'")
             connection.execute('SELECT pg_advisory_xact_lock(724601031521)')
@@ -40,9 +44,11 @@ def connect():
     db=sqlite3.connect(DB_PATH,timeout=10)
     db.row_factory=sqlite3.Row
     try:
+        # SQLite perlu mengaktifkan foreign key per koneksi. WAL membantu concurrency; busy timeout menunggu lock sementara.
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=10000")
         db.execute("PRAGMA journal_mode=WAL")
+        # Ambil write reservation sejak awal agar validasi, mutation dan snapshot memakai keadaan konsisten; rollback jika gagal.
         db.execute("BEGIN IMMEDIATE")
         yield db
         db.commit()
@@ -52,6 +58,7 @@ def connect():
     finally:
         db.close()
 
+# Relasi utama: kandidat x kriteria -> measurement; pakar -> judgment; observations terpisah sampai diterapkan. Runs menyimpan snapshot JSON.
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS candidates (
   id TEXT PRIMARY KEY, label TEXT NOT NULL, latitude REAL, longitude REAL,
@@ -103,6 +110,7 @@ def initialize():
         schema=schema_for_postgres(SCHEMA) if storage_mode()=='postgresql' else SCHEMA
         for statement in schema.split(';'):
             if statement.strip():db.execute(statement)
+        # Seed katalog hanya pada inisialisasi pertama; restart tidak menghidupkan kembali kandidat/kriteria yang sudah dihapus.
         if not db.execute("SELECT 1 FROM settings WHERE key='catalog_initialized'").fetchone():
             for id,label in CANDIDATES:
                 db.execute("INSERT OR IGNORE INTO candidates(id,label,updated_at) VALUES(?,?,?)",(id,label,now()))
@@ -118,6 +126,7 @@ def initialize():
                 db.execute('UPDATE candidates SET coordinate_verified=0,updated_at=? WHERE id=?',(now(),row['id']))
                 audit(db,'coordinate_verification_revoked',{'candidate':row['id'],'reason':'Missing source or outside generalized study boundary'})
 
+# Audit ditulis bersama operasi pemicunya. Log aplikasi biasa, bukan immutable ledger.
 def audit(db,action,payload):
     db.execute("INSERT INTO audit(created_at,action,payload) VALUES(?,?,?)",(now(),action,json.dumps(payload,ensure_ascii=False)))
 
@@ -125,6 +134,7 @@ def mode(db):
     r=db.execute("SELECT value FROM settings WHERE key='mode'").fetchone()
     return r[0] if r else 'empty'
 
+# Mode empty/field/synthetic mengatur provenance dan alur mutasi; tidak mengidentifikasi pengguna.
 def set_mode(db,val):
     db.execute("INSERT INTO settings(key,value) VALUES('mode',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(val,))
 

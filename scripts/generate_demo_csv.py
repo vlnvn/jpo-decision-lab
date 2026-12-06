@@ -12,6 +12,7 @@ from server.app import csv_measurements
 
 
 def make(seed: int) -> str:
+    # Gunakan file sementara untuk reproduksi fixture SQLite lokal; jangan jalankan dengan DSN PostgreSQL penelitian aktif.
     with tempfile.TemporaryDirectory(prefix='jpo-demo-') as work:
         former = database.DB_PATH
         try:
@@ -22,6 +23,7 @@ def make(seed: int) -> str:
                 candidates = [dict(x) for x in db.execute('SELECT * FROM candidates ORDER BY id')]
                 criteria = [dict(x) for x in db.execute('SELECT * FROM criteria ORDER BY group_index,code')]
                 rows = [dict(x) for x in db.execute('SELECT * FROM measurements ORDER BY candidate_id,code')]
+                # Ekspor lewat fungsi yang sama dengan API agar fixture dan format pengguna tidak menyimpang.
                 return csv_measurements(rows,candidates,criteria)
         finally:
             database.DB_PATH = former

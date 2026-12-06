@@ -5,6 +5,7 @@
     const modal = document.getElementById('modal');
     const flashEl = document.getElementById('flash');
     const TITLES = { overview: 'Ikhtisar lokasi', measurements: 'Data penelitian', weights: 'Penilaian pakar', ranking: 'Pemeringkatan', observations: 'Observasi', audit: 'Riwayat & sumber' };
+    // State aplikasi berasal dari snapshot API; pilihan layar, kandidat, dan layer peta hanya state presentasi.
     let state = null;
     let screen = 'overview';
     let selectedCandidate = 'A1';
@@ -22,16 +23,20 @@
     let activeBasemap = null;
     let vectorAttribution = false;
     let mapLoadTimer = null;
+    // Lima kelompok paper tetap; daftar indikator tiap level dibentuk dari katalog aktif yang diterima dari backend.
     const levelNames = { main: 'Lima kelompok kriteria', local0: 'Keselamatan', local1: 'Kebutuhan pejalan kaki', local2: 'Aksesibilitas', local3: 'Kelayakan teknis', local4: 'Ekonomi' };
     const NF = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+    // Escape teks dari API sebelum disisipkan ke template HTML. Ini bukan sanitizer URL atau atribut HTML mentah.
     const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
     const num = (v, d = 0) => Number(v).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
     const cl = v => v === null || v === undefined ? '—' : NF.format(v);
     const cById = id => state.candidates.find(c => c.id === id);
     const mode = () => state?.mode || 'empty';
     const modeLabel = () => ({ synthetic: 'Simulasi', field: 'Input pengguna', empty: 'Belum ada data' })[mode()];
+    // Indeks komposit kandidat|kode membuat lookup pengukuran per sel tanpa mencari seluruh array berulang.
     const dataMap = () => new Map(state.measurements.map(r => [r.candidate_id + '|' + r.code, r]));
     function toast(message, err = false) { flashEl.textContent = message; flashEl.classList.toggle('error', err); flashEl.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { flashEl.hidden = true; }, 5200); }
+    // Satu jalur komunikasi JSON same-origin; backend menentukan hasil validasi dan status HTTP. GET tidak memakai cache.
     async function request(path, method = 'GET', payload) {
         let res;
         try {
@@ -57,6 +62,7 @@
         }
         return data;
     }
+    // Tidak ada optimistic update: ganti snapshot dan render hanya setelah API berhasil, sehingga data gagal simpan tidak tampil sebagai tersimpan.
     async function mutate(path, method, payload, notice) {
         try {
             const result = await request(path, method, payload);
@@ -75,6 +81,7 @@
         return `<div class="head"><div><h1>${safe(title)}</h1><p class="subheading">${safe(desc)}</p></div>${actions ? `<div class="head-actions">${actions}</div>` : ''}</div>`;
     }
     function button(action, label, kind = 'secondary', attrs = '') { return `<button type="button" class="btn ${kind}" data-action="${safe(action)}" ${attrs}>${safe(label)}</button>`; }
+    // Tampilkan provenance dataset dan keterbatasan penyimpanan; status simulasi tidak berarti hasil survei nyata.
     function banner() {
         let text = mode() === 'synthetic' ? 'Nilai lokasi dan bobot pakar dibuat untuk menguji aplikasi, bukan hasil survei Jatinangor.' :
             mode() === 'field' ? 'Input berasal dari pengguna; kelayakan teknis dan verifikasi oleh ahli belum dilakukan.' :
@@ -87,6 +94,7 @@
         return `<div class="metrics"><div class="metric"><b class="value">${state.candidates.length}</b><span class="label">Kandidat awal</span></div><div class="metric"><b class="value">${state.criteria.length}</b><span class="label">Subkriteria paper</span></div><div class="metric"><b class="value">${r.measured}<span class="muted"> / ${r.expected}</span></b><span class="label">Nilai diperiksa</span></div><div class="metric"><b class="value">${r.coordinates_verified}<span class="muted"> / ${state.candidates.length}</span></b><span class="label">Koordinat terverifikasi</span></div></div>`;
     }
     function recentRun() { return state.runs[0] || null; }
+    // Pin landmark dan koordinat crossing terverifikasi adalah dua konsep berbeda; status berasal dari field verifikasi kandidat.
     function registerRows() {
         return state.candidates.map(c => {
             const confirmed = Boolean(c.coordinate_verified && Number.isFinite(c.latitude) && Number.isFinite(c.longitude));
@@ -111,6 +119,7 @@
             <div class="map-footnote"><span>Batas kecamatan: HDX/BPS 2020, disederhanakan untuk tampilan; bukan batas hukum terkini.</span><span>Basemap: OpenFreeMap / OpenStreetMap · © kontributor OSM</span></div></section>
             ${workflow()}`;
     }
+    // Render dari katalog aktif dan record yang tersedia; data hilang ditampilkan sebagai tanda kosong, bukan angka nol.
     function measurements() {
         const cand = cById(selectedCandidate) || state.candidates[0];
         const records = dataMap();
@@ -122,6 +131,7 @@
             `<div class="split"><aside class="side-select" aria-label="Pilih kandidat">${state.candidates.map(c => `<button type="button" data-action="select-candidate" data-id="${safe(c.id)}" class="${cand.id === c.id ? 'chosen' : ''}"><b>${safe(c.id)}</b>${safe(c.label)}</button>`).join('')}</aside><section class="panel"><div class="panel pad"><div class="panel-title"><h2>${safe(cand.label)}</h2><span>${state.criteria.filter(r => records.get(cand.id + '|' + r.code)?.checked).length} / ${state.criteria.length} nilai diperiksa</span></div><p class="note">Nilai nol berbeda dari data yang belum tersedia. Kriteria aktif mengikuti konfigurasi penelitian. ${button('export-csv','Unduh CSV','secondary small')} ${button('import-csv','Impor CSV','secondary small')} ${button('manage-criteria','Kelola kriteria','secondary small')}</p></div><div class="table-scroll measurement-table-scroll" tabindex="0" role="region" aria-label="Tabel indikator kandidat"><table class="data-table"><thead><tr><th>Kode</th><th>Indikator</th><th>Nilai</th><th>Unit</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${rows}</tbody></table></div></section></div>`;
     }
     function selectOptions(items, current, allowBlank = false) { return (allowBlank ? '<option value="">Pilih…</option>' : '') + items.map(([value, label]) => `<option value="${safe(value)}" ${String(value) === String(current) ? 'selected' : ''}>${safe(label)}</option>`).join(''); }
+    // Urutan kriteria harus sama dengan backend karena indeks pasangan pakar mengacu pada posisi kolom.
     function levelCriteria() {
         if (selectedLevel === 'main')
             return state.groups;
@@ -147,6 +157,7 @@
         }).join('');
         return `<div class="panel"><div class="table-scroll" tabindex="0" role="region" aria-label="Status matriks setiap penilai"><table class="status-table"><thead><tr><th>Penilai</th>${levels.map(l => `<th>${safe(levelNames[l])}</th>`).join('')}<th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
     }
+    // Hanya pasangan segitiga atas yang diisi. Pilihan negatif adalah arah preferensi B; resiprokal dihitung di server.
     function weights() {
         if (!state.experts.length)
             selectedExpert = null;
@@ -169,6 +180,7 @@
      <div class="section-heading"><h2>${safe(levelNames[selectedLevel])}</h2><span>${rows.match(/<tr>/g)?.length || 0} perbandingan${levelNote ? ' · ' + safe(levelNote) : ''}</span></div><div class="panel"><div class="table-scroll" tabindex="0" role="region" aria-label="Matriks perbandingan pakar"><table class="pairs-table"><thead><tr><th>Indikator A</th><th>Indikator B</th><th>Skala Saaty</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Belum ada kriteria</td></tr>'}</tbody></table></div><div class="panel pad"><div class="section-actions">${button('save-judgments', 'Simpan matriks', 'primary', locked ? 'disabled' : '')}${mode() === 'synthetic' ? '<span class="note">Bobot simulasi dibuat oleh generator; untuk penilaian asli, kosongkan workspace.</span>' : !expert ? '<span class="note">Tambahkan penilai terlebih dahulu.</span>' : '<span class="note">Pilihan "Belum diisi" menghapus perbandingan yang tersimpan.</span>'}</div></div></div><p class="footnote">Konvensi numerik Buckley geometric mean, skala triangular dan ambang CR crisp ≤0,10 adalah keputusan implementasi; naskah penelitian belum mengunci varian Fuzzy AHP. Penilaian 1 berarti sama penting, 2–9 berarti A lebih penting, kebalikan berarti B lebih penting.</p>`;
     }
     const labelOf = id => cById(id)?.label || recentRun()?.result?.candidate_snapshot?.find(c => c.id === id)?.label || id;
+    // Checklist menjelaskan kesiapan data; server tetap otoritatif dan memvalidasi ulang setiap permintaan ranking.
     function readinessChecklist() {
         const r = state.readiness, n = state.candidates.length;
         const items = [
@@ -180,11 +192,13 @@
         const ready = items.every(i => i[0]);
         return { ready, html: `<div class="panel pad readiness"><div class="panel-title"><h2>Kesiapan perhitungan</h2><span>${ready ? 'SIAP DIHITUNG' : 'BELUM SIAP'}</span></div><ul class="readiness-list">${items.map(([ok, title, detail, target]) => `<li class="${ok ? 'ok' : 'todo'}"><span class="readiness-mark" aria-hidden="true">${ok ? '✓' : '•'}</span><span><b>${safe(title)}</b><small>${safe(detail)}</small></span>${ok ? '' : `<button type="button" class="btn ghost small" data-screen="${target}">Lengkapi</button>`}</li>`).join('')}</ul></div>` };
     }
+    // Spearman dan perubahan rank berasal dari snapshot hasil server. null berarti korelasi tidak terdefinisi, bukan nol.
     function comparisonPanel(cmp, run) {
         if (!cmp) return `<div class="panel pad"><h2>Validasi: sebelum vs sesudah</h2><p class="note">Ini perhitungan pertama pada workspace ini, sehingga belum ada peringkat pembanding. Setelah observasi lapangan diterapkan, jalankan perhitungan lagi untuk membandingkan peringkat awal dan peringkat yang diperbarui.</p></div>`;
         const verdict = cmp.stable ? '<span class="pill ok">Relatif stabil</span>' : '<span class="pill warn">Perlu ditinjau</span>';
         return `<div class="panel pad comparison-panel"><div class="panel-title"><h2>Validasi: sebelum vs sesudah</h2>${verdict}</div><p class="note">Dibandingkan dengan perhitungan #${cmp.previous_run_id}. Spearman ρ = ${cmp.spearman == null ? 'tidak terdefinisi' : num(cmp.spearman, 2)} · peringkat teratas ${cmp.leader_changed ? '<b>berubah</b>' : 'tetap'} · pergeseran terbesar ${cmp.max_rank_shift} posisi.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Perbandingan peringkat sebelum dan sesudah"><table class="table-small comparison-table"><thead><tr><th>Kandidat</th><th>Sebelum</th><th>Sesudah</th><th>Perubahan</th><th>Δ skor</th></tr></thead><tbody>${cmp.rows.map(x => `<tr><td>${safe(labelOf(x.candidate_id))}</td><td class="num">${x.previous_rank}</td><td class="num">${x.rank}</td><td class="num ${x.rank_change > 0 ? 'up' : x.rank_change < 0 ? 'down' : ''}">${x.rank_change > 0 ? '▲ ' + x.rank_change : x.rank_change < 0 ? '▼ ' + Math.abs(x.rank_change) : '='}</td><td class="num">${x.score_change >= 0 ? '+' : ''}${num(x.score_change, 4)}</td></tr>`).join('')}</tbody></table></div><p class="footnote">Kriteria implementasi: "relatif stabil" bila peringkat teratas tidak berubah dan tidak ada kandidat bergeser lebih dari satu posisi. Perubahan besar menjadi alasan meninjau data awal, definisi kriteria, atau bobot (Bagian IV.E paper).</p></div>`;
     }
+    // Pisahkan perubahan bobot, penghapusan kandidat, dan pembanding AHP; skenario undefined tidak boleh disebut stabil.
     function robustnessPanel(r) {
         const groups = state.groups;
         const sens = r.sensitivity || [];
@@ -200,10 +214,12 @@
             <hr class="rule"><h3>AHP konvensional vs Fuzzy AHP</h3><p class="note">${sameOrder ? 'Urutan sama dengan Fuzzy AHP–TOPSIS.' : '<b>Urutan berbeda</b> dari Fuzzy AHP–TOPSIS.'}</p><p class="note">${ahp.map(x => `${safe(labelOf(x.candidate_id))} (${num(x.score, 4)})`).join(' · ')}</p>
             <hr class="rule"><h3>Diagnostik konsistensi</h3>${(r.weights?.diagnostics || []).map(x => `<p class="metadata">${safe(x.expert)} · ${safe(levelNames[x.level])}: CR ${num(x.cr * 100, 2)}%</p>`).join('')}</div>`;
     }
+    // Gunakan snapshot kriteria dari run bila tersedia agar bobot historis tetap selaras dengan definisinya.
     function weightsPanel(r) {
         const gw = r.weights?.group_weights || [];
         return `<div class="panel pad"><div class="panel-title"><h2>Bobot Fuzzy AHP</h2><span>Jumlah = 1</span></div>${gw.length ? `<h3>Bobot kelompok</h3><div class="table-scroll"><table class="table-small"><thead><tr><th>Kelompok</th><th>Fuzzy AHP</th><th>AHP</th></tr></thead><tbody>${state.groups.map((g, i) => `<tr><td>${safe(g)}</td><td class="num">${pct(gw[i], 2)}</td><td class="num">${r.weights.crisp_group_weights ? pct(r.weights.crisp_group_weights[i], 2) : '—'}</td></tr>`).join('')}</tbody></table></div><h3>Bobot global subkriteria</h3>` : ''}<div class="table-scroll"><table><thead><tr><th>Kode</th><th>Indikator</th><th>Arah</th><th>Bobot</th></tr></thead><tbody>${(r.criteria_snapshot || state.criteria).map((c, i) => `<tr><td class="metadata">${safe(c.code)}</td><td>${safe(c.label)}</td><td>${safe(c.direction)}</td><td class="num">${num(r.weights.weights[i] * 100, 2)}%</td></tr>`).join('')}</tbody></table></div></div>`;
     }
+    // Hasil TOPSIS adalah snapshot historis, bukan hitung ulang client. Stale berarti fingerprint input sudah berubah.
     function ranking() {
         const run = recentRun(), r = run?.result;
         const records = r?.topsis?.ranked || [];
@@ -219,6 +235,7 @@
         const showChecklist = !check.ready || !run;
         return head('Pemeringkatan kandidat', 'Bandingkan kandidat menggunakan nilai pengukuran dan bobot hasil penilaian.', button('run-ranking', 'Jalankan perhitungan', 'primary')) + banner() + (showChecklist ? check.html : '') + output;
     }
+    // Form mencatat agregat manual. Tombol Terapkan mengubah indikator melalui API, bukan mengaktifkan kamera.
     function observations() {
         const obs = state.observations;
         const options = state.candidates.map(c => [c.id, `${c.id} — ${c.label}`]);
@@ -235,6 +252,7 @@
         ranking_computed:'Pemeringkatan dihitung', observation_recorded:'Observasi dicatat',
         observation_applied:'Observasi diterapkan'
     };
+    // Server menyimpan UTC; format Asia/Jakarta hanya untuk tampilan, tanpa mengubah timestamp sumber.
     const inWIB = input => {
         const d=new Date(input);if(!Number.isFinite(d.getTime()))return String(input);
         return new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(d);
@@ -243,6 +261,7 @@
         return head('Riwayat dan sumber', 'Periksa perubahan data, waktu perhitungan, serta rujukan yang digunakan.', button('export', 'Unduh JSON', 'secondary')) + banner() +
             `<div class="section-heading"><h2>Aktivitas penelitian</h2><span>${state.audit.length} entri terbaru</span></div><div class="panel table-scroll audit-table-scroll" tabindex="0" role="region" aria-label="Riwayat aktivitas penelitian"><table class="table-small"><thead><tr><th>Waktu (WIB)</th><th>Aktivitas</th><th>Rincian</th></tr></thead><tbody>${state.audit.length ? state.audit.map(a => `<tr><td class="metadata no-wrap">${safe(inWIB(a.created_at))}</td><td class="audit-action">${safe(auditActionLabels[a.action] || a.action)}</td><td class="source-cell"><details class="audit-details"><summary>Lihat rincian</summary><pre>${safe(a.payload)}</pre></details></td></tr>`).join('') : '<tr><td colspan="3" class="empty-panel">Belum ada aktivitas.</td></tr>'}</tbody></table></div><div class="section-heading"><h2>Referensi data & metode</h2><span>Sumber referensi</span></div><div class="ref-list">${state.references.map(ref => `<article class="ref-item"><h3>${safe(ref.label)}</h3><p>${safe(ref.role)}</p>${ref.url ? `<a target="_blank" rel="noreferrer" href="${safe(ref.url)}">Lihat sumber</a>` : '<span class="metadata">Manuskrip kelompok yang mendasari model</span>'}</article>`).join('')}</div><div class="section-heading"><h2>Batas penggunaan</h2></div><div class="notice">Biaya pembangunan dalam skenario sintetis mengambil kisaran ilustratif dari skala anggaran proyek publik di wilayah lain—tanpa mengasumsikan biaya Jatinangor sama. Nilai volume pejalan kaki, kendaraan, hambatan, dan luas lahan adalah asumsi eksplisit, bukan hasil observasi atau estimasi statistik populasi.</div>`;
     }
+    // Render ulang halaman dari state yang sama. Bersihkan instance peta, event, dan timer sebelum mengganti DOM.
     function render() {
         if (!state)
             return;
@@ -279,11 +298,13 @@
         }
         document.getElementById('observation-form')?.addEventListener('submit', saveObservation);
     }
+    // Ambil ring luar kecamatan dari GeoJSON sumber; bukan koordinat hasil survei JPO.
     function districtRing() {
         const f = geography?.features?.find(x => x.properties?.code === '32.11.15');
         const ring = f?.geometry?.type === 'Polygon' ? f.geometry.coordinates?.[0] : null;
         return Array.isArray(ring) && ring.length >= 4 ? ring : null;
     }
+    // Ray casting di client untuk respons cepat ketika memilih titik; verifikasi otoritatif tetap pada server/geography.py.
     function insideDistrict(lat, lng) {
         const pts = districtRing();
         if (!pts) return false;
@@ -294,6 +315,7 @@
         }
         return inside;
     }
+    // Fallback SVG memakai geometri dan landmark bersumber, bukan menggambar jaringan jalan fiktif.
     function renderBoundaryIllustration() {
         const el=document.getElementById('map-underlay');
         if(!el)return;
@@ -305,6 +327,7 @@
         const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]);
         const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
         const midX=(minX+maxX)/2, midY=(minY+maxY)/2;
+        // Koreksi skala bujur dengan cos(lintang tengah) untuk pratinjau lokal; bukan proyeksi GIS untuk mengukur jarak.
         const latScale=Math.cos(midY*Math.PI/180);
         const scale=Math.min(usable*.71/((maxX-minX)*latScale),height*.79/(maxY-minY));
         const cx=wide?usable*.52:width*.5,cy=height*.52;
@@ -331,6 +354,7 @@
             ${labels}
         </svg>`;
     }
+    // Konversi GeoJSON [lon,lat] menjadi Leaflet [lat,lon]; padding desktop menyediakan ruang bagi panel kandidat.
     function focusDistrict() {
         const ring=districtRing();
         if (!mapInstance || !ring || !window.L) return;
@@ -357,6 +381,7 @@
         if(stage)stage.classList.add('has-basemap');
         basemapStatus('Peta jalan tersambung', 'online');
     }
+    // Urutan degradasi: vector OpenFreeMap, raster OSM, kemudian outline lokal jika tile tidak tersedia.
     function addBasemap() {
         if(!mapInstance || !window.L)return;
         const L=window.L;
@@ -378,12 +403,14 @@
                     gl.on('load',()=>{if(activeBasemap===vector){loaded=true;activateBasemap();}});
                     gl.on('error',()=>{if(activeBasemap===vector&&!loaded)fallbackToStreets('Layanan peta minimal tidak tersedia. Menggunakan peta jalan.');});
                 }
+                // Timeout dan pemeriksaan activeBasemap mencegah callback layer lama mengganti layer yang baru dipilih.
                 mapLoadTimer=setTimeout(()=>{if(activeBasemap===vector&&!loaded)fallbackToStreets('Peta minimal lambat merespons. Beralih ke peta jalan.');},9000);
             }catch(e){fallbackToStreets('Peta minimal tidak dapat dijalankan. Menggunakan peta jalan.');}
         }else{
             fallbackToStreets(mapStyle==='vector' ? 'Mode minimal memerlukan WebGL. Menggunakan peta jalan.' : 'Memuat peta jalan OpenStreetMap.');
         }
     }
+    // Jika tile raster juga gagal, pertahankan ilustrasi batas lokal dan tampilkan status offline.
     function fallbackToStreets(reason) {
         if(!mapInstance || !window.L)return;
         if(mapLoadTimer){clearTimeout(mapLoadTimer);mapLoadTimer=null;}
@@ -437,6 +464,7 @@
                 document.querySelectorAll('.reference-marker').forEach(el=>el.classList.toggle('selected',el.textContent===ref.candidate_id));
             });
         });
+        // Marker crossing hanya dibuat dari koordinat yang ditandai terverifikasi di database, terpisah dari landmark.
         const verified=state.candidates.filter(c=>c.coordinate_verified&&Number.isFinite(c.latitude)&&Number.isFinite(c.longitude));
         verified.forEach(c=>{
             const marker=L.marker([c.latitude,c.longitude],{icon:L.divIcon({className:'map-marker-wrap',html:`<span class="map-pin" data-label="${safe(c.id)}"></span>`,iconSize:[45,43],iconAnchor:[22,42]})}).addTo(mapInstance);
@@ -480,6 +508,7 @@
         if (!modal.open) modal.showModal();
     }
     function close() { modal.close(); }
+    // Kandidat dapat berubah tanpa mengubah struktur navigasi; penghapusan data dependen dikonfirmasi sebelum API dipanggil.
     function openCandidateManager() {
         const locked=mode()==='synthetic';
         const rows=state.candidates.map(c=>`<li><b>${safe(c.id)} · ${safe(c.label)}</b> ${button('delete-candidate','Hapus','ghost small',`data-id="${safe(c.id)}" ${locked || state.candidates.length<=2 ? 'disabled' : ''}`)}</li>`).join('');
@@ -493,6 +522,7 @@
     async function saveCriteria(criteria) {
         if(await mutate('/criteria','PUT',{criteria,confirm:'REPLACE_CRITERIA'},'Konfigurasi kriteria disimpan.'))openCriteriaManager();
     }
+    // Perubahan katalog terkunci setelah data penelitian ada; backend juga memeriksa kondisi tersebut dan batas RI.
     function openCriteriaManager() {
         const locked=mode()!=='empty';
         const rows=state.criteria.map(c=>`<li><b>${safe(c.code)} · ${safe(c.label)}</b> ${button('delete-criterion','Hapus','ghost small',`data-code="${safe(c.code)}" ${locked?'disabled':''}`)}</li>`).join('');
@@ -501,12 +531,14 @@
         document.getElementById('criterion-create-form').addEventListener('submit',async e=>{
             e.preventDefault();
             const f=new FormData(e.currentTarget),group_index=Number(f.get('group_index'));
+            // Jangan gunakan ulang kode asli paper untuk definisi baru, termasuk kode bawaan yang sedang tidak aktif.
             const reserved=new Set([...state.criteria,...(state.paper_criteria||[])].map(c=>c.code));
             let n=1;while(reserved.has(`C${group_index+1}.${n}`)&&n<100)n++;
             if(n===100){toast('Kode indikator tidak tersedia.',true);return;}
             await saveCriteria([...state.criteria,{code:`C${group_index+1}.${n}`,group_index,label:f.get('label'),unit:f.get('unit'),direction:f.get('direction'),definition:f.get('definition')}]);
         });
     }
+    // Baca file UTF-8 di browser lalu kirim teks ke API. Validasi baris dan transaksi ada di backend, bukan hanya accept='.csv'.
     function openCSVImport() {
         open(`<h2>Impor pengukuran CSV</h2><p>Gunakan header dari CSV pengukuran. Hanya baris berlabel field yang diterima. Seluruh impor dibatalkan jika ada baris salah; nilai masuk sebagai draft dan perlu diperiksa kembali. Pasangan kandidat dan kriteria yang sudah ada akan diperbarui.</p><form id="csv-import-form"><div class="field"><label>File CSV UTF-8</label><input name="file" type="file" accept=".csv,text/csv" required></div><div class="form-actions">${button('close-modal','Batal')}<button class="btn" type="submit">Impor sebagai draft</button></div></form>`);
         document.getElementById('csv-import-form').addEventListener('submit',async e=>{
@@ -517,6 +549,7 @@
             if(await mutate('/import/measurements.csv','POST',{csv_text:await file.text(),confirm:'IMPORT_FIELD_MEASUREMENTS'},'CSV diimpor sebagai draft.'))close();
         });
     }
+    // Pemilihan titik dari peta mengisi draft form; menyimpan form dan status verifikasi tetap tindakan eksplisit.
     function openCandidate(id, latitude, longitude) {
         const c = cById(id);
         if (!c)
@@ -531,6 +564,7 @@
                 close();
         });
     }
+    // Batas input HTML membantu UX, tetapi server memeriksa satuan/domain dan hubungan C2.1-C2.2 sebelum menyimpan.
     function openMeasurement(id, code) {
         const c = cById(id);
         const crit = state.criteria.find(x => x.code === code), r = dataMap().get(id + '|' + code);
@@ -544,6 +578,7 @@
                 close();
         });
     }
+    // Seed dapat direproduksi. Konfirmasi ini mengganti pengukuran, judgment, observasi dan hasil workspace.
     function openDemo() {
         open(`<h2>Skenario demonstrasi</h2><p>Mengganti seluruh data, bobot, dan hasil sebelumnya. Angka dibuat dengan seed deterministik dan seluruhnya ditandai sebagai sintetis. Tidak merepresentasikan lokasi nyata.</p><form id="demo-form"><div class="field"><label>Seed simulasi (untuk reproduksi)</label><input name="seed" type="number" min="1" max="999999" value="202611" required></div><div class="form-actions"><button class="btn secondary" type="button" data-action="close-modal">Batal</button><button class="btn" type="submit">Buat dataset sintetis</button></div></form>`);
         document.getElementById('demo-form').addEventListener('submit', async (e) => { e.preventDefault(); const seed = Number(new FormData(e.currentTarget).get('seed')); if (await mutate('/workspace/demo', 'POST', { seed, confirm: 'REPLACE_WORKSPACE_WITH_SYNTHETIC' }, 'Dataset sintetis dimuat dari generator terulang.'))
@@ -556,6 +591,7 @@
         const input = { candidate_id: f.get('candidate_id'), pedestrians_hour: Number(f.get('pedestrians_hour')), peak_15min: Number(f.get('peak_15min')), vehicles_hour: Number(f.get('vehicles_hour')), speed_kmh: v !== '' ? Number(v) : null, calibrated: f.has('calibrated'), source: f.get('source'), period: f.get('period') };
         await mutate('/observations', 'POST', input, 'Observasi tercatat. Klik Terapkan untuk pembaruan nilai.');
     }
+    // Kirim pasangan beserta level dan indeks, termasuk null untuk menghapus judgment. CR dihitung oleh server.
     async function saveJudgments() {
         if (!selectedExpert) {
             toast('Tambahkan penilai dahulu.', true);
@@ -580,6 +616,7 @@
     }
     function download() { window.location.href = '/api/export'; }
     function downloadCSV() { window.location.href = '/api/export/measurements.csv'; }
+    // Event delegation menjaga tombol hasil render dinamis tetap berfungsi tanpa memasang listener klik per tombol.
     async function onAction(event) {
         const target = event.target.closest('[data-action], [data-screen]');
         if (!target)
@@ -683,6 +720,7 @@
         close(); });
     document.getElementById('export-global').addEventListener('click', download);
     document.getElementById('help-guide').addEventListener('click', openGuide);
+    // Workspace dan geometri diminta paralel. Workspace wajib berhasil; kegagalan peta tidak menghalangi analisis data.
     async function start() {
         try {
             const result = await Promise.allSettled([request('/workspace'),request('/geography/jatinangor')]);

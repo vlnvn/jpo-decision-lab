@@ -6,6 +6,7 @@ from playwright.sync_api import sync_playwright
 from fastapi.testclient import TestClient
 from server.app import app
 ROOT=Path(__file__).resolve().parents[1]
+# Buang referensi eksternal, lalu sisipkan CSS dan JS repo langsung agar preview offline dapat direproduksi.
 html=re.sub(r'<script[^>]*>.*?</script>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
 css=(ROOT/'web/styles.css').read_text(encoding='utf-8')+'\n'+(ROOT/'web/studio.css').read_text(encoding='utf-8')
 js=(ROOT/'web/app.js').read_text(encoding='utf-8')
@@ -19,6 +20,7 @@ with sync_playwright() as p:
         page=browser.new_page(viewport={'width':width,'height':height},device_scale_factor=1)
         page.set_content(html)
         page.add_style_tag(content=css)
+        # Stub fetch dengan payload TestClient; hanya menguji render offline, bukan konektivitas tile atau browser production.
         page.evaluate('([data,geo]) => {window.fetch = async url=>({ok:true,status:200,json:async()=>String(url).includes("geography/jatinangor")?geo:data})}',[data,geo])
         page.add_script_tag(content=js)
         page.locator('.district-illustration').wait_for()
