@@ -1,11 +1,12 @@
 """JPO Decision Lab — backend: katalog, algoritma, database, simulasi, API."""
 from __future__ import annotations
 import csv, hashlib, io, json, math, os, random, re, sqlite3
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, closing
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from statistics import correlation, StatisticsError
+from statistics import correlation, geometric_mean, StatisticsError
+from itertools import combinations, groupby
 from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -93,7 +94,7 @@ LEVEL_NAMES={'main':'Lima kelompok kriteria','local0':'Keselamatan','local1':'Ke
 CR_LIMIT=0.10
 class ModelError(ValueError): pass
 def pairs(n):
-    return [(i,j) for i in range(n) for j in range(i+1,n)]
+    return list(combinations(range(n), 2))
 def level_size(level,group_sizes=GROUP_SIZES):
     return len(group_sizes) if level=='main' else group_sizes[int(level[-1])]
 def tfn(intensity):
@@ -116,8 +117,7 @@ def judgment_matrix(n, values, fuzzy=False):
     return matrix
 def geo(values):
     if not values or any(v<=0 or not math.isfinite(v) for v in values):raise ModelError('Bobot matriks tidak valid')
-    # Geometric mean lewat log menghindari perkalian langsung berulang dan menjaga nilai positif.
-    return math.exp(sum(math.log(v) for v in values)/len(values))
+    return geometric_mean(values)  # Rata-rata geometrik, dihitung via standard library.
 def normalized(weights):
     total=sum(weights)
     if total<=0 or not math.isfinite(total):raise ModelError('Jumlah bobot tidak valid')
@@ -249,18 +249,13 @@ def leave_one_out(matrix, weights, directions):
         out.append({'removed_index':removed,'order':order,'reversals':reversals,'status':'ok'})
     return out
 def average_ranks(ranks):
-    """Convert ties (including competition ranks) to midranks."""
-    ordered=sorted(ranks, key=ranks.get)
-    out={}
-    start=0
-    while start<len(ordered):
-        end=start+1
-        while end<len(ordered) and ranks[ordered[end]]==ranks[ordered[start]]:
-            end+=1
-        for key in ordered[start:end]:
-            out[key]=(start+1+end)/2
-        start=end
-    return out
+    # Ranking seri mendapat rata-rata posisi yang ditempati.
+    result, start = {}, 1
+    for _, tied in groupby(sorted(ranks, key=ranks.get), key=ranks.get):
+        keys = list(tied)
+        result.update(dict.fromkeys(keys, start + (len(keys)-1)/2))
+        start += len(keys)
+    return result
 def spearman(rank_a, rank_b):
     if set(rank_a)!=set(rank_b) or len(rank_a)<2:return None
     # Spearman = Pearson atas midrank; correlation menangani rumus Pearson.
@@ -276,44 +271,18 @@ _PRIMARY_ORDER = {
     'measurements':'candidate_id,code', 'judgments':'expert_id,level,pair_i,pair_j',
     'experts':'id', 'observations':'id', 'runs':'id', 'audit':'id', 'settings':'key',
 }
-_GENERATED_IDS = {'experts','observations','runs','audit'}
 class Record(dict):
-    """Match SQLite's named and positional row access."""
     def __getitem__(self, key):
-        if isinstance(key,int):
-            return tuple(self.values())[key]
-        return super().__getitem__(key)
-class Cursor:
-    def __init__(self, cursor, lastrowid=None):
-        self.cursor=cursor
-        self.lastrowid=lastrowid
-    def fetchone(self):
-        row=self.cursor.fetchone()
-        return Record(row) if row is not None else None
-    def fetchall(self):
-        return [Record(row) for row in self.cursor.fetchall()]
-    def __iter__(self):
-        return (Record(row) for row in self.cursor)
+        return tuple(self.values())[key] if isinstance(key, int) else super().__getitem__(key)
+def postgres_rows(cursor):
+    # Psycopg row factory: preserve SQLite-compatible named and positional access.
+    names = [column.name for column in cursor.description] if cursor.description else []
+    return lambda values: Record(zip(names, values))
 class PostgresConnection:
     def __init__(self, connection):
-        self.connection=connection
+        self.connection = connection
     def execute(self, statement, parameters=()):
-        # Statements and identifiers are internal constants. Values are always bound.
-        sql=statement.strip()
-        if sql.startswith('INSERT OR IGNORE INTO '):
-            sql=sql.replace('INSERT OR IGNORE INTO ','INSERT INTO ',1)+' ON CONFLICT DO NOTHING'
-        match=re.fullmatch(r'SELECT \* FROM (\w+) ORDER BY rowid',sql)
-        if match:
-            table=match.group(1)
-            sql=f'SELECT * FROM {table} ORDER BY {_PRIMARY_ORDER[table]}'
-        insert=re.match(r'INSERT INTO (\w+)\(',sql)
-        generated=bool(insert and insert.group(1) in _GENERATED_IDS)
-        # PostgreSQL RETURNING id menggantikan lastrowid SQLite untuk tabel ber-ID otomatis.
-        if generated:
-            sql+=' RETURNING id'
-        cursor=self.connection.execute(sql.replace('?', '%s'),parameters)
-        lastrowid=cursor.fetchone()['id'] if generated else None
-        return Cursor(cursor,lastrowid)
+        return self.connection.execute(statement.replace('?', '%s'), parameters)
 def schema_for_postgres(schema):
     return (schema.replace('INTEGER PRIMARY KEY AUTOINCREMENT','BIGSERIAL PRIMARY KEY')
                   .replace('expert_id INTEGER','expert_id BIGINT')
@@ -334,29 +303,21 @@ def connect():
     dsn=os.environ.get('JPO_DATABASE_URL','').strip()
     if dsn:
         import psycopg
-        from psycopg.rows import dict_row
         # Advisory lock per transaksi menyelaraskan operasi workspace lintas instance; lock lepas saat commit/rollback.
-        with psycopg.connect(dsn,row_factory=dict_row,connect_timeout=10) as connection:
+        with psycopg.connect(dsn,row_factory=postgres_rows,connect_timeout=10) as connection:
             connection.execute("SET LOCAL lock_timeout = '10s'")
             connection.execute('SELECT pg_advisory_xact_lock(724601031521)')
             yield PostgresConnection(connection)
         return
     DB_PATH.parent.mkdir(parents=True,exist_ok=True)
-    db=sqlite3.connect(DB_PATH,timeout=10)
-    db.row_factory=sqlite3.Row
-    try:
+    # Driver SQLite sendiri melakukan commit/rollback; closing memastikan koneksi ditutup.
+    with closing(sqlite3.connect(DB_PATH, timeout=10)) as db, db:
+        db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=10000")
         db.execute("PRAGMA journal_mode=WAL")
-        # Ambil write reservation sejak awal agar validasi, mutation dan snapshot memakai keadaan konsisten; rollback jika gagal.
         db.execute("BEGIN IMMEDIATE")
         yield db
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-    finally:
-        db.close()
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS candidates ( id TEXT PRIMARY KEY, label TEXT NOT NULL, latitude REAL, longitude REAL, coordinate_source TEXT, coordinate_verified INTEGER NOT NULL DEFAULT 0, identity_verified INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL );
 CREATE TABLE IF NOT EXISTS criteria ( code TEXT PRIMARY KEY, group_index INTEGER NOT NULL, label TEXT NOT NULL, direction TEXT NOT NULL CHECK(direction IN ('Benefit','Cost')), unit TEXT NOT NULL, definition TEXT NOT NULL );
@@ -376,12 +337,12 @@ def initialize():
         # Seed katalog hanya pada inisialisasi pertama; restart tidak menghidupkan kembali kandidat/kriteria yang sudah dihapus.
         if not db.execute("SELECT 1 FROM settings WHERE key='catalog_initialized'").fetchone():
             for id,label in CANDIDATES:
-                db.execute("INSERT OR IGNORE INTO candidates(id,label,updated_at) VALUES(?,?,?)",(id,label,now()))
+                db.execute("INSERT INTO candidates(id,label,updated_at) VALUES(?,?,?) ON CONFLICT DO NOTHING",(id,label,now()))
             for row in CRITERIA:
-                db.execute("INSERT OR IGNORE INTO criteria(code,group_index,label,direction,unit,definition) VALUES(?,?,?,?,?,?)",row)
+                db.execute("INSERT INTO criteria(code,group_index,label,direction,unit,definition) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING",row)
             db.execute("INSERT INTO settings(key,value) VALUES('catalog_initialized','1')")
-        db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('candidate_sequence','4')")
-        db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('mode','empty')")
+        db.execute("INSERT INTO settings(key,value) VALUES('candidate_sequence','4') ON CONFLICT DO NOTHING")
+        db.execute("INSERT INTO settings(key,value) VALUES('mode','empty') ON CONFLICT DO NOTHING")
         for row in db.execute('SELECT * FROM candidates WHERE coordinate_verified=1').fetchall():
             if row['latitude'] is None or row['longitude'] is None or not (row['coordinate_source'] or '').strip() or not district_covers(row['latitude'],row['longitude']):
                 db.execute('UPDATE candidates SET coordinate_verified=0,updated_at=? WHERE id=?',(now(),row['id']))
@@ -415,14 +376,14 @@ ASSUMPTIONS={
 INTEGER_CODES={"C1.1","C1.3","C1.4","C2.1","C2.2","C4.2","C4.3"}
 # Vektor preferensi ilustratif per level, bukan jawaban pakar. Rasio antar elemen membentuk skala Saaty.
 GROUP_BASE=[[4,2,2,1,1],[2,2,1,1],[2,1],[1,1],[2,1,1],[2,1,1]]
-def demo_reset(db,seed:int):
-    # RNG lokal dengan seed membuat skenario terulang untuk katalog dan urutan kandidat yang sama.
-    rng=random.Random(seed)
+def reset_data(db):
     for table in ("observations","runs","judgments","experts","measurements"):
         db.execute(f"DELETE FROM {table}")
     db.execute("UPDATE candidates SET latitude=NULL,longitude=NULL,coordinate_source=NULL,coordinate_verified=0,identity_verified=0,note='',updated_at=?",(now(),))
-    db.execute("UPDATE candidates SET label=? WHERE id='A4'",(CANDIDATES[3][1],))
-    for id,name in CANDIDATES[:3]:
+def demo_reset(db,seed:int):
+    rng = random.Random(seed)  # Seed yang sama menghasilkan skenario yang sama.
+    reset_data(db)
+    for id,name in CANDIDATES:
         db.execute("UPDATE candidates SET label=? WHERE id=?",(name,id))
     for candidate in db.execute('SELECT id FROM candidates ORDER BY id').fetchall():
         cid=candidate['id']
@@ -438,8 +399,8 @@ def demo_reset(db,seed:int):
             else:val=round(val,2)
             source=f"SYNTHETIC seed={seed}; {reason}"
             db.execute("INSERT INTO measurements(candidate_id,code,value,source,period,origin,checked,updated_at) VALUES(?,?,?,?,?,?,?,?)",(cid,code,val,source,'SIMULASI: interval konstruksi data, bukan survei','synthetic',1,now()))
-    cur=db.execute("INSERT INTO experts(name,origin) VALUES(?,?)",('Panel simulasi — bobot ilustratif','synthetic'))
-    expert=cur.lastrowid
+    cur=db.execute("INSERT INTO experts(name,origin) VALUES(?,?) RETURNING id",('Panel simulasi — bobot ilustratif','synthetic'))
+    expert=cur.fetchone()['id']
     for level,values in zip(['main']+[f'local{g}' for g in range(5)], GROUP_BASE):
         for i,j in pairs(len(values)):
             r=values[i]/values[j]
@@ -524,12 +485,13 @@ class CriteriaConfig(BaseModel):
 class CSVImport(BaseModel):
     csv_text:str=Field(min_length=1,max_length=2_000_000)
     confirm:Literal['IMPORT_FIELD_MEASUREMENTS']
-class MeasurementUpdate(BaseModel):
+class SourcedInput(BaseModel):
     candidate_id:str
-    code:str
-    value:float=Field(ge=0)
     source:str=Field(min_length=4,max_length=1000)
     period:str=Field(min_length=3,max_length=200)
+class MeasurementUpdate(SourcedInput):
+    code:str
+    value:float=Field(ge=0)
     checked:bool=False
 class DemoRequest(BaseModel):
     seed:int=Field(ge=1,le=999999)
@@ -549,15 +511,12 @@ class PairInput(BaseModel):
 class JudgmentBatch(BaseModel):
     expert_id:int
     pairs:list[PairInput]=Field(max_length=200)
-class ObservationInput(BaseModel):
-    candidate_id:str
+class ObservationInput(SourcedInput):
     pedestrians_hour:float=Field(ge=0,le=1e8)
     peak_15min:float=Field(ge=0,le=1e8)
     vehicles_hour:float=Field(ge=0,le=1e8)
     speed_kmh:float|None=Field(default=None,ge=0,le=250)
     calibrated:bool=False
-    source:str=Field(min_length=4,max_length=1000)
-    period:str=Field(min_length=3,max_length=200)
     @model_validator(mode='after')
     def valid_period(self):
         for field in ('pedestrians_hour','peak_15min','vehicles_hour'):
@@ -572,7 +531,8 @@ class ResetRequest(BaseModel):
     confirm:Literal['CLEAR_ALL_RESEARCH_DATA']
 # endregion
 # region 09 SNAPSHOT | readiness, hash dan status stale
-def all_rows(db,table,order='rowid'):
+def all_rows(db,table,order=None):
+    order = order or _PRIMARY_ORDER[table]  # Same ordering on SQLite and PostgreSQL.
     return [dict(r) for r in db.execute(f'SELECT * FROM {table} ORDER BY {order}')]
 def group_sizes_for(db):
     rows=all_rows(db,'criteria','group_index,code')
@@ -643,9 +603,7 @@ def generate_demo(data:DemoRequest):
 @app.post('/api/workspace/clear')
 def clear(data:ResetRequest):
     with connect() as db:
-        for table in ('observations','runs','judgments','experts','measurements'):
-            db.execute(f'DELETE FROM {table}')
-        db.execute("UPDATE candidates SET latitude=NULL,longitude=NULL,coordinate_source=NULL,coordinate_verified=0,identity_verified=0,note='',updated_at=?",(now(),))
+        reset_data(db)
         set_mode(db,'empty');audit(db,'workspace_cleared',{'origin':'user'})
         return payload(db)
 # endregion
@@ -731,12 +689,13 @@ def pedestrian_pair(db,candidate_id,checked_only=True):
     rows=db.execute("SELECT * FROM measurements WHERE candidate_id=? AND code IN ('C2.1','C2.2')",(candidate_id,))
     values={r['code']:r for r in rows if not checked_only or r['checked']}
     return pedestrian_pair_error(values.get('C2.1'),values.get('C2.2'))
-# Upsert pada primary key komposit membuat pengeditan memperbarui satu sel, bukan membuat duplikat.
+# Upsert satu sel kandidat/kriteria, dipakai input manual, CSV, dan observasi.
+MEASUREMENT_UPSERT = 'INSERT INTO measurements(candidate_id,code,value,source,period,origin,checked,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(candidate_id,code) DO UPDATE SET value=excluded.value,source=excluded.source,period=excluded.period,origin=excluded.origin,checked=excluded.checked,updated_at=excluded.updated_at'
 def store_measurement(db,data):
     val=validate_measurement(data)
     if not db.execute('SELECT 1 FROM candidates WHERE id=?',(data.candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
     if not db.execute('SELECT 1 FROM criteria WHERE code=?',(data.code,)).fetchone():fail(404,'Kriteria tidak ditemukan')
-    db.execute('INSERT INTO measurements(candidate_id,code,value,source,period,origin,checked,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(candidate_id,code) DO UPDATE SET value=excluded.value,source=excluded.source,period=excluded.period,origin=excluded.origin,checked=excluded.checked,updated_at=excluded.updated_at',(
+    db.execute(MEASUREMENT_UPSERT,(
         data.candidate_id,data.code,val,data.source.strip(),data.period.strip(),'field',int(data.checked),now()))
 @app.put('/api/measurements')
 def update_measurement(data:MeasurementUpdate):
@@ -796,8 +755,8 @@ def add_expert(data:ExpertRequest):
         name=data.name.strip()
         if len(name)<3:fail(422,'Nama penilai minimal 3 karakter')
         if db.execute('SELECT 1 FROM experts WHERE lower(name)=lower(?)',(name,)).fetchone():fail(409,'Penilai dengan nama tersebut sudah ada')
-        cur=db.execute('INSERT INTO experts(name,origin) VALUES(?,?)',(name,'field'))
-        set_mode(db,'field');audit(db,'expert_added',{'id':cur.lastrowid})
+        cur=db.execute('INSERT INTO experts(name,origin) VALUES(?,?) RETURNING id',(name,'field'))
+        set_mode(db,'field');audit(db,'expert_added',{'id':cur.fetchone()['id']})
         return payload(db)
 @app.delete('/api/experts/{expert_id}')
 def remove_expert(expert_id:int):
@@ -805,8 +764,7 @@ def remove_expert(expert_id:int):
         if workspace_mode(db)=='synthetic':fail(409,'Panel simulasi hanya dapat dihapus dengan Kosongkan data')
         row=db.execute('SELECT name FROM experts WHERE id=?',(expert_id,)).fetchone()
         if row is None:fail(404,'Penilai tidak ditemukan')
-        db.execute('DELETE FROM judgments WHERE expert_id=?',(expert_id,))
-        db.execute('DELETE FROM experts WHERE id=?',(expert_id,))
+        db.execute('DELETE FROM experts WHERE id=?',(expert_id,))  # FK ON DELETE CASCADE.
         audit(db,'expert_removed',{'id':expert_id,'name':row['name']})
         return payload(db)
 @app.put('/api/judgments')
@@ -814,9 +772,10 @@ def update_judgments(data:JudgmentBatch):
     with connect() as db:
         if workspace_mode(db)=='synthetic':fail(409,'Skenario simulasi sedang aktif; penilaian simulasi tidak dapat diubah')
         if not db.execute('SELECT 1 FROM experts WHERE id=?',(data.expert_id,)).fetchone():fail(404,'Penilai tidak ditemukan')
+        sizes = group_sizes_for(db)
         for x in data.pairs:
             if x.level not in LEVELS:fail(422,'Matriks perbandingan tidak dikenal')
-            if not (0<=x.i<x.j<level_size(x.level,group_sizes_for(db))):fail(422,'Indeks pasangan di luar rentang')
+            if not (0<=x.i<x.j<level_size(x.level,sizes)):fail(422,'Indeks pasangan di luar rentang')
         for x in data.pairs:
             if x.intensity is None:
                 db.execute('DELETE FROM judgments WHERE expert_id=? AND level=? AND pair_i=? AND pair_j=?',(data.expert_id,x.level,x.i,x.j))
@@ -827,13 +786,13 @@ def update_judgments(data:JudgmentBatch):
                                           'cleared':sum(x.intensity is None for x in data.pairs)})
         return payload(db)
 def ordered_experts(db):
-    ex=all_rows(db,'experts','id');rows=all_rows(db,'judgments','expert_id,level,pair_i,pair_j')
-    for e in ex:
-        e['judgments']={lev:{} for lev in LEVELS}
-        for r in rows:
-            if r['expert_id']==e['id']:
-                e['judgments'][r['level']][(r['pair_i'],r['pair_j'])]=r['intensity']
-    return ex
+    experts = all_rows(db,'experts','id')
+    by_id = {e['id']: e for e in experts}
+    for expert in experts:
+        expert['judgments'] = {level: {} for level in LEVELS}
+    for row in all_rows(db,'judgments','expert_id,level,pair_i,pair_j'):
+        by_id[row['expert_id']]['judgments'][row['level']][row['pair_i'],row['pair_j']] = row['intensity']
+    return experts
 # endregion
 # region 14 PEMERINGKATAN | proses DSS dan snapshot
 @app.post('/api/rankings')
@@ -908,9 +867,9 @@ def compute_rankings():
                 'disclaimer':'Prioritas kajian lanjutan, bukan rekomendasi konstruksi',
                 'methods':'Buckley fuzzy geometric mean / centroid / normalized vector TOPSIS'}
         hash_=dataset_fingerprint(db)
-        cur=db.execute('INSERT INTO runs(created_at,mode,dataset_hash,result_json) VALUES(?,?,?,?)',(
+        cur=db.execute('INSERT INTO runs(created_at,mode,dataset_hash,result_json) VALUES(?,?,?,?) RETURNING id',(
           now(),workspace_mode(db),hash_,json.dumps(result,ensure_ascii=False)))
-        audit(db,'ranking_computed',{'run_id':cur.lastrowid,'mode':workspace_mode(db),'top':rank['ranked'][0]['candidate_id']})
+        audit(db,'ranking_computed',{'run_id':cur.fetchone()['id'],'mode':workspace_mode(db),'top':rank['ranked'][0]['candidate_id']})
         return payload(db)
 # endregion
 # region 15 OBSERVASI | rekam, terapkan, hitung ulang
@@ -923,9 +882,9 @@ def observe(data:ObservationInput):
         if mode not in ('field','synthetic'):fail(409,'Isi data awal terlebih dahulu')
         if not db.execute('SELECT 1 FROM runs WHERE mode=? LIMIT 1',(mode,)).fetchone():
             fail(409,'Hitung peringkat awal (baseline) di Pemeringkatan sebelum mencatat observasi')
-        cur=db.execute('INSERT INTO observations(candidate_id,pedestrians_hour,peak_15min,vehicles_hour,speed_kmh,calibrated,source,period,origin,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(
+        cur=db.execute('INSERT INTO observations(candidate_id,pedestrians_hour,peak_15min,vehicles_hour,speed_kmh,calibrated,source,period,origin,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id',(
             data.candidate_id,data.pedestrians_hour,data.peak_15min,data.vehicles_hour,data.speed_kmh,int(data.calibrated),data.source.strip(),data.period.strip(),'synthetic' if mode=='synthetic' else 'field',now()))
-        audit(db,'observation_recorded',{'id':cur.lastrowid,'origin':mode})
+        audit(db,'observation_recorded',{'id':cur.fetchone()['id'],'origin':mode})
         return payload(db)
 @app.post('/api/observations/{observation_id}/apply')
 # Penerapan eksplisit memutakhirkan indikator terkait; hasil baseline menjadi stale sampai dihitung ulang oleh pengguna.
@@ -943,7 +902,7 @@ def apply_observation(observation_id:int):
         updates=[(code,val) for code,val in updates if db.execute('SELECT 1 FROM criteria WHERE code=?',(code,)).fetchone()]
         if not updates:fail(409,'Tidak ada indikator observasi yang aktif dalam konfigurasi kriteria')
         for code,val in updates:
-            db.execute('INSERT INTO measurements(candidate_id,code,value,source,period,origin,checked,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(candidate_id,code) DO UPDATE SET value=excluded.value,source=excluded.source,period=excluded.period,origin=excluded.origin,checked=excluded.checked,updated_at=excluded.updated_at',(
+            db.execute(MEASUREMENT_UPSERT,(
                obs['candidate_id'],code,val,f"Observation #{observation_id}: {obs['source']}",obs['period'],origin,1,now()))
         db.execute('UPDATE observations SET applied=1 WHERE id=?',(observation_id,))
         audit(db,'observation_applied',{'id':observation_id,'codes':[x[0] for x in updates]})
