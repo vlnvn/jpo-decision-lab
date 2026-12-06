@@ -5,19 +5,18 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from statistics import correlation, StatisticsError
 from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from fastapi.staticfiles import StaticFiles
-
 # Vercel: SQLite sementara, atau PostgreSQL jika DSN tersedia.
 if os.environ.get('VERCEL') and not os.environ.get('JPO_DATABASE_URL','').strip():
     os.environ['JPO_EPHEMERAL_STORAGE'] = '1'
     os.environ.setdefault('JPO_DATABASE', '/tmp/jpo.sqlite3')
-
-# 01 KATALOG DAN SUMBER
+# region 01 KATALOG | kandidat, indikator, benefit/cost, sumber
 GROUPS = ["Keselamatan", "Kebutuhan Pejalan Kaki", "Aksesibilitas", "Kelayakan Teknis", "Ekonomi"]
 CANDIDATES = [
     ("A1", "Area Unpad/BNI"),
@@ -44,24 +43,12 @@ CRITERIA = [
 ]
 # Public landmark reference pins—not validated JPO crossing locations.
 REFERENCE_AREAS = [
-    {"candidate_id":"A1", "label":"Gerbang Unpad", "latitude":-6.9314972, "longitude":107.7762528,
-     "source":"https://commons.wikimedia.org/wiki/File:Gerbang_Universitas_Padjadjaran_Jatinangor_(2024).jpg",
-     "method":"Geotag foto gerbang Unpad 2024", "precision":"Landmark, bukan titik crossing", "verified_crossing":False},
-    {"candidate_id":"A2", "label":"Jalan Ciseke", "latitude":-6.9327467, "longitude":107.7749886,
-     "source":"https://peraturan.bpk.go.id/Download/323294/2.%20Perbup%20336%20Thn%202022%20ttg%20Batas%20Ds%20Hegarmanah%2C%20Kec.%20Jatinangor.pdf",
-     "method":"Koordinat referensi Jalan Ciseke dari dokumen batas desa, tidak membuktikan posisi Simpang Ciseke/Sayang",
-     "precision":"Koridor jalan, bukan titik crossing", "verified_crossing":False},
-    {"candidate_id":"A3", "label":"Kampus ITB Jatinangor (referensi kawasan)", "latitude":-6.9280900, "longitude":107.7704500,
-     "source":"https://p2k.stekom.ac.id/ensiklopedia/Kampus_ITB_Jatinangor",
-     "method":"Koordinat umum Kampus ITB Jatinangor dari direktori sekunder; sumber tidak mengidentifikasi gerbang utama atau titik crossing",
-     "precision":"Koordinat referensi kampus, bukan titik gerbang atau crossing", "verified_crossing":False},
-    {"candidate_id":"A4", "label":"Gerbang PKD IPDN", "latitude":-6.9330625, "longitude":107.7635625,
-     "source":"https://www.arsitag.com/project/videotron-gerbang-pkd-kampus-ipdn-jatinangor/photo/203405",
-     "method":"Titik pusat plus code 3Q87+QC5 (referensi gerbang PKD), bukan koordinat GKPN ataupun titik crossing",
-     "precision":"Landmark berbasis plus code, bukan titik crossing", "verified_crossing":False},
+    {"candidate_id":"A1", "label":"Gerbang Unpad", "latitude":-6.9314972, "longitude":107.7762528, "source":"https://commons.wikimedia.org/wiki/File:Gerbang_Universitas_Padjadjaran_Jatinangor_(2024).jpg", "method":"Geotag foto gerbang Unpad 2024", "precision":"Landmark, bukan titik crossing", "verified_crossing":False},
+    {"candidate_id":"A2", "label":"Jalan Ciseke", "latitude":-6.9327467, "longitude":107.7749886, "source":"https://peraturan.bpk.go.id/Download/323294/2.%20Perbup%20336%20Thn%202022%20ttg%20Batas%20Ds%20Hegarmanah%2C%20Kec.%20Jatinangor.pdf", "method":"Koordinat referensi Jalan Ciseke dari dokumen batas desa, tidak membuktikan posisi Simpang Ciseke/Sayang", "precision":"Koridor jalan, bukan titik crossing", "verified_crossing":False},
+    {"candidate_id":"A3", "label":"Kampus ITB Jatinangor (referensi kawasan)", "latitude":-6.9280900, "longitude":107.7704500, "source":"https://p2k.stekom.ac.id/ensiklopedia/Kampus_ITB_Jatinangor", "method":"Koordinat umum Kampus ITB Jatinangor dari direktori sekunder; sumber tidak mengidentifikasi gerbang utama atau titik crossing", "precision":"Koordinat referensi kampus, bukan titik gerbang atau crossing", "verified_crossing":False},
+    {"candidate_id":"A4", "label":"Gerbang PKD IPDN", "latitude":-6.9330625, "longitude":107.7635625, "source":"https://www.arsitag.com/project/videotron-gerbang-pkd-kampus-ipdn-jatinangor/photo/203405", "method":"Titik pusat plus code 3Q87+QC5 (referensi gerbang PKD), bukan koordinat GKPN ataupun titik crossing", "precision":"Landmark berbasis plus code, bukan titik crossing", "verified_crossing":False},
 ]
 PAPER_TITLE = "Model Pendukung Keputusan untuk Memprioritaskan Lokasi Jembatan Penyeberangan Orang di Jatinangor"
-PAPER_SOURCE = "Manuskrip kelompok, halaman 5–7, Tabel II dan Bagian IV–V"
 REFERENCES = [
  {"id":"paper","label":"Paper kelompok — Tabel II","url":None,"role":"Definisi kriteria dan kandidat"},
  {"id":"speed","label":"Permenhub PM 111/2015 — aturan batas kecepatan","url":"https://jdih.kemenhub.go.id/peraturan/detail?data=05G3OMsYHZy1KUd8c5eOE38VyYryVUJ0c8m6xDzSKTZ38cNcwqcgz4ed4MRKP4tx4OVxjOjVbT44pH7luwUlV38W3hxIco9HU91PMr0iw8bU5cTvSFZ5jxo1rD6yylVzFwK1PTJOWYOYB","role":"Konteks regulasi, bukan distribusi kecepatan teramati"},
@@ -70,8 +57,8 @@ REFERENCES = [
  {"id":"bps","label":"BPS — Kecamatan Jatinangor Dalam Angka 2026","url":"https://sumedangkab.bps.go.id/id/publication/2026/09/28/c1c3e8b08d871bd4bd577b35/kecamatan-jatinangor-dalam-angka-2026.html","role":"Konteks administrasi; bukan pengukuran 14 subkriteria"},
  {"id":"pedestrian","label":"Pedoman fasilitas pejalan kaki Permen PUPR 03/2014","url":"https://peraturan.bpk.go.id/Details/128205/permen-pupr-no-03prtm2014-tahun-2014","role":"Konteks perencanaan; bukan keputusan konstruksi otomatis"},
 ]
-
-# 02 VALIDASI KOORDINAT
+# endregion
+# region 02 GEOGRAFI | batas studi dan ray casting
 @lru_cache(maxsize=1)
 def boundary():
     path = Path(__file__).resolve().parents[1] / 'web' / 'data' / 'jatinangor.geojson'
@@ -97,8 +84,8 @@ def district_covers(latitude, longitude):
         if ring_position(longitude, latitude, outer) and not any(ring_position(longitude, latitude, hole)==1 for hole in holes):
             return True
     return False
-
-# 03 FUZZY AHP, TOPSIS, SENSITIVITAS
+# endregion
+# region 03 FUZZY AHP | TFN, matriks, CR, Buckley, bobot global
 # RI (Random Index) dipakai untuk menghitung CR; tabel ini membatasi ukuran matriks sampai 9.
 RI={1:0,2:0,3:.58,4:.9,5:1.12,6:1.24,7:1.32,8:1.41,9:1.45}
 GROUP_SIZES=[4,2,2,3,3]
@@ -141,14 +128,13 @@ def crisp_weights(matrix):
     return normalized([geo(row) for row in matrix])
 def consistency(matrix):
     # CR menggunakan aproksimasi lambda_max dari bobot geometric mean, bukan solver eigenvalue penuh.
-    n=len(matrix);w=crisp_weights(matrix)
+    n = len(matrix); weights = crisp_weights(matrix)
     if n<3:return {'cr':0.,'ci':0.,'lambda_max':float(n)}
-    lam=sum(sum(a*wj for a,wj in zip(row,w))/wi for row,wi in zip(matrix,w))/n
+    lambda_max = sum(sum(a*wj for a,wj in zip(row,weights))/wi for row,wi in zip(matrix,weights))/n
     # CI = (lambda_max - n)/(n - 1); CR = CI/RI. Clamp nol meredam galat floating-point.
-    ci=max(0.,(lam-n)/(n-1))
-    return {'cr':ci/RI[n],'ci':ci,'lambda_max':lam}
+    ci = max(0., (lambda_max-n)/(n-1))
+    return {'cr':ci/RI[n],'ci':ci,'lambda_max':lambda_max}
 def level_status(values, level, group_sizes=GROUP_SIZES):
-    """Completeness and (when complete) crisp CR of one expert's matrix."""
     n=level_size(level,group_sizes);total=len(pairs(n))
     filled=sum(1 for p in pairs(n) if p in values)
     status={'level':level,'filled':filled,'total':total,'complete':filled==total,'cr':None,'consistent':None}
@@ -158,17 +144,16 @@ def level_status(values, level, group_sizes=GROUP_SIZES):
         status.update(cr=cr,consistent=cr<=CR_LIMIT+1e-12)
     return status
 def fuzzy_level_weights(matrices):
-    """Buckley: aggregate experts by geometric mean, fuzzy row geometric mean, centroid."""
     n=len(matrices[0])
     # Agregasi judgment beberapa pakar per komponen TFN dengan geometric mean (AIJ), bukan rata-rata skor akhir.
-    avg=[[[geo([m[i][j][k] for m in matrices]) for k in range(3)] for j in range(n)] for i in range(n)]
+    aggregated=[[[geo([m[i][j][k] for m in matrices]) for k in range(3)] for j in range(n)] for i in range(n)]
     # Buckley: r_i adalah geometric mean setiap baris fuzzy; jumlah r_i dihitung per komponen.
-    g=[[geo([t[k] for t in row]) for k in range(3)] for row in avg]
-    sums=[sum(t[k] for t in g) for k in range(3)]
+    row_means=[[geo([t[k] for t in row]) for k in range(3)] for row in aggregated]
+    total_fuzzy=[sum(t[k] for t in row_means) for k in range(3)]
     # Perkalian dengan invers fuzzy dari jumlah seluruh r_i: (l/sum_u, m/sum_m, u/sum_l).
-    triangles=[(t[0]/sums[2],t[1]/sums[1],t[2]/sums[0]) for t in g]
+    fuzzy_weights=[(t[0]/total_fuzzy[2],t[1]/total_fuzzy[1],t[2]/total_fuzzy[0]) for t in row_means]
     # Centroid (l+m+u)/3 mengubah TFN menjadi angka crisp; normalisasi akhir diperlukan.
-    return normalized([sum(t)/3 for t in triangles]),triangles
+    return normalized([sum(t)/3 for t in fuzzy_weights]), fuzzy_weights
 def calculate_weights(experts,group_sizes=GROUP_SIZES):
     if not experts:raise ModelError('Belum ada penilai. Tambahkan minimal satu penilai di Penilaian pakar.')
     gaps=[]
@@ -199,8 +184,10 @@ def calculate_weights(experts,group_sizes=GROUP_SIZES):
     return {'weights':global_weights,'group_weights':group_weights[0],'local_weights':group_weights[1:],
             'fuzzy_group_weights':[list(t) for t in fuzzy_triangles[0]],
             'crisp_weights':crisp_global,'crisp_group_weights':crisp_group_weights[0],'diagnostics':diagnostics}
+# endregion
+# region 04 TOPSIS | normalisasi, ideal, jarak, skor dan ranking
 def topsis(matrix, weights, directions):
-    m=len(matrix);n=len(weights)
+    m = len(matrix); n = len(weights)
     if m<2 or any(len(row)!=n for row in matrix) or len(directions)!=n:raise ModelError('Bentuk matriks keputusan TOPSIS tidak valid')
     if any(not isinstance(x,(int,float)) or not math.isfinite(x) or x<0 for row in matrix for x in row):raise ModelError('Nilai matriks keputusan tidak valid')
     if any(not math.isfinite(x) or x<0 for x in weights) or abs(sum(weights)-1)>1e-8:raise ModelError('Bobot TOPSIS tidak valid')
@@ -210,26 +197,28 @@ def topsis(matrix, weights, directions):
     # Kolom seluruhnya nol tidak membedakan alternatif dan diberi kontribusi nol, bukan dibagi nol.
     weighted=[[0. if norms[j]==0 else (row[j]/norms[j])*weights[j] for j in range(n)] for row in matrix]
     # Solusi ideal positif/negatif dibentuk dari arah prioritas: Benefit maksimum, Cost minimum (dan sebaliknya).
-    plus=[];minus=[]
+    ideal_positive = []; ideal_negative = []
     for j in range(n):
         vals=[row[j] for row in weighted]
         if directions[j] not in ('Benefit','Cost'):raise ModelError('Arah kriteria tidak valid')
-        plus.append(max(vals) if directions[j]=='Benefit' else min(vals))
-        minus.append(min(vals) if directions[j]=='Benefit' else max(vals))
+        ideal_positive.append(max(vals) if directions[j]=='Benefit' else min(vals))
+        ideal_negative.append(min(vals) if directions[j]=='Benefit' else max(vals))
     out=[]
     for i,row in enumerate(weighted):
         # D+ dan D- adalah jarak Euclidean ke solusi ideal. C* = D-/(D+ + D-), bukan probabilitas kecelakaan.
-        dp=math.dist(row,plus);dm=math.dist(row,minus)
+        d_plus = math.dist(row, ideal_positive); d_minus = math.dist(row, ideal_negative)
         # Jika kedua ideal berimpit, tidak ada dasar membedakan alternatif; jangan memaksakan skor/ranking.
-        if dp+dm==0:raise ModelError('Semua alternatif identik (equal); peringkat tidak terdefinisi (undefined)')
-        out.append({'candidate_index':i,'score':dm/(dp+dm),'d_plus':dp,'d_minus':dm})
+        if d_plus+d_minus==0:raise ModelError('Semua alternatif identik (equal); peringkat tidak terdefinisi (undefined)')
+        out.append({'candidate_index':i,'score':d_minus/(d_plus+d_minus),'d_plus':d_plus,'d_minus':d_minus})
     out.sort(key=lambda a:(-a['score'],a['candidate_index']))
     # Competition ranking (1,1,3) untuk skor dalam toleransi 1e-10 dari awal kelompok; indeks hanya tie-break tampilan.
     group_start=0
     for idx,r in enumerate(out):
         if abs(out[group_start]['score']-r['score'])>1e-10:group_start=idx
         r['rank']=group_start+1
-    return {'ranked':out,'ideal_positive':plus,'ideal_negative':minus,'norms':norms,'zero_norm_columns':[j for j,x in enumerate(norms) if not x]}
+    return {'ranked':out,'ideal_positive':ideal_positive,'ideal_negative':ideal_negative,'norms':norms,'zero_norm_columns':[j for j,x in enumerate(norms) if not x]}
+# endregion
+# region 05 ROBUSTNESS | sensitivity, rank reversal, Spearman
 def sensitivity(matrix, weights, directions, fraction=.10, group_sizes=GROUP_SIZES):
     base={r['candidate_index'] for r in topsis(matrix,weights,directions)['ranked'] if r['rank']==1}
     scenarios=[];groups=[g for g,n in enumerate(group_sizes) for _ in range(n)]
@@ -275,19 +264,15 @@ def average_ranks(ranks):
         start=end
     return out
 def spearman(rank_a, rank_b):
-    """Pearson correlation of midranks; undefined for a constant ranking."""
     if set(rank_a)!=set(rank_b) or len(rank_a)<2:return None
-    # Spearman adalah Pearson atas midrank. Rumus 1-6*sum(d^2)/(n*(n^2-1)) tidak tepat secara umum jika ada ties.
+    # Spearman = Pearson atas midrank; correlation menangani rumus Pearson.
     a,b=average_ranks(rank_a),average_ranks(rank_b)
-    n=len(a)
-    mean=(n+1)/2
-    x=[a[k]-mean for k in a];y=[b[k]-mean for k in a]
-    denom=math.sqrt(sum(v*v for v in x)*sum(v*v for v in y))
-    # Jika seluruh rank sama, varians nol dan korelasi tidak terdefinisi. Jangan mengembalikan 0 seolah valid.
-    if denom==0:return None
-    return max(-1.,min(1.,sum(u*v for u,v in zip(x,y))/denom))
-
-# 04 ADAPTER POSTGRESQL
+    try:
+        return max(-1., min(1., correlation(list(a.values()), [b[k] for k in a])))
+    except StatisticsError:
+        return None  # Ranking konstan: korelasi tidak terdefinisi.
+# endregion
+# region 06 PENYIMPANAN | adapter PostgreSQL, SQLite, transaksi
 _PRIMARY_ORDER = {
     'candidates':'id', 'criteria':'group_index,code',
     'measurements':'candidate_id,code', 'judgments':'expert_id,level,pair_i,pair_j',
@@ -335,8 +320,7 @@ def schema_for_postgres(schema):
     return (schema.replace('INTEGER PRIMARY KEY AUTOINCREMENT','BIGSERIAL PRIMARY KEY')
                   .replace('expert_id INTEGER','expert_id BIGINT')
                   .replace(' REAL',' DOUBLE PRECISION'))
-
-# 05 DATABASE DAN TRANSAKSI
+# Skema database dan transaksi
 PROJECT_ROOT=Path(__file__).resolve().parents[1]
 DB_PATH=Path(os.environ.get("JPO_DATABASE", str(PROJECT_ROOT/"data"/"jpo.sqlite3")))
 def now():
@@ -413,8 +397,8 @@ def workspace_mode(db):
     return r[0] if r else 'empty'
 def set_mode(db,val):
     db.execute("INSERT INTO settings(key,value) VALUES('mode',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(val,))
-
-# 06 DATA SINTETIS
+# endregion
+# region 07 SIMULASI | seed, pengukuran, pakar sintetis
 ASSUMPTIONS={
  "C1.1": (0,4,"illustrative count, no official crossing-level dataset"),
  "C1.2": (22,46,"illustrative speeds under national urban reference of 50 km/h; actual road limit unverified"),
@@ -467,8 +451,8 @@ def demo_reset(db,seed:int):
     set_mode(db,'synthetic')
     audit(db,'scenario_generated',{'seed':seed,'origin':'synthetic','warning':'No Jatinangor measurement or expert judgment was used'})
     return {'seed':seed,'origin':'synthetic','assumptions':ASSUMPTIONS}
-
-# 07 API DAN VALIDASI INPUT
+# endregion
+# region 08 API SETUP | FastAPI dan model input
 ROOT=Path(__file__).resolve().parents[1]
 @asynccontextmanager
 async def lifespan(_app:FastAPI):
@@ -590,6 +574,8 @@ class ObservationInput(BaseModel):
         return self
 class ResetRequest(BaseModel):
     confirm:Literal['CLEAR_ALL_RESEARCH_DATA']
+# endregion
+# region 09 SNAPSHOT | readiness, hash dan status stale
 def all_rows(db,table,order='rowid'):
     return [dict(r) for r in db.execute(f'SELECT * FROM {table} ORDER BY {order}')]
 def group_sizes_for(db):
@@ -630,6 +616,8 @@ def payload(db,compact=False):
     result={'paper':PAPER_TITLE,'storage':storage_mode(),'mode':mode,'candidates':candidates,'criteria':criteria,'paper_criteria':[dict(zip(('code','group_index','label','direction','unit','definition'),row)) for row in CRITERIA],'groups':GROUPS,'measurements':measures,'experts':experts,'judgments':judgments,'judgment_status':judgment_status,'observations':observations,'runs':runs,'readiness':readiness,'references':REFERENCES,'assumptions':ASSUMPTIONS,'dataset_hash':fingerprint,'app_version':'2.0.0'}
     if not compact:result['audit']=all_rows(db,'audit','id DESC')[:60]
     return result
+# endregion
+# region 10 WORKSPACE | health, peta, simulasi dan reset
 @app.get('/api/health')
 def health():
     storage=storage_mode()
@@ -665,6 +653,8 @@ def clear(data:ResetRequest):
         db.execute("UPDATE candidates SET latitude=NULL,longitude=NULL,coordinate_source=NULL,coordinate_verified=0,identity_verified=0,note='',updated_at=?",(now(),))
         set_mode(db,'empty');audit(db,'workspace_cleared',{'origin':'user'})
         return payload(db)
+# endregion
+# region 11 KONFIGURASI | kandidat dan kriteria
 @app.post('/api/candidates')
 def create_candidate(data:CandidateCreate):
     name=data.label.strip()
@@ -718,12 +708,14 @@ def update_candidate(candidate_id:str,data:CandidateUpdate):
             data.label.strip(),data.latitude,data.longitude,(data.coordinate_source or '').strip() or None,int(data.coordinate_verified),int(data.identity_verified),data.note.strip(),now(),candidate_id))
         audit(db,'candidate_changed',{'id':candidate_id,'has_verified_coordinate':data.coordinate_verified})
         return payload(db)
+# endregion
+# region 12 PENGUKURAN | validasi, upsert, impor CSV
 # Validasi semantik Tabel II dipakai oleh input manual dan impor CSV. Kriteria kustom tidak mewarisi aturan kode asli.
 def validate_measurement(data:MeasurementUpdate):
     val=number(data.value)
     if data.code in ('C4.2','C4.3') and (int(val)!=val or not 1<=val<=5):
         fail(422,'Kriteria ordinal harus bilangan bulat 1 sampai 5')
-    if data.code in ('C1.1','C1.3','C1.4','C2.1','C2.2') and int(val)!=val:
+    if data.code in INTEGER_CODES - {'C4.2','C4.3'} and int(val)!=val:
         fail(422,'Kriteria hitungan harus bilangan bulat nonnegatif')
     if data.code=='C1.4' and val<1:
         fail(422,'Jumlah lajur minimal satu')
@@ -800,6 +792,8 @@ def import_measurements(data:CSVImport):
         # Audit dan semua upsert baru commit jika seluruh file lolos; satu baris gagal membatalkan keseluruhan impor.
         audit(db,'measurements_imported',{'count':len(seen),'checked':False})
         return payload(db)
+# endregion
+# region 13 PAKAR | penilai dan pairwise judgment
 @app.post('/api/experts')
 def add_expert(data:ExpertRequest):
     with connect() as db:
@@ -845,6 +839,8 @@ def ordered_experts(db):
             if r['expert_id']==e['id']:
                 e['judgments'][r['level']][(r['pair_i'],r['pair_j'])]=r['intensity']
     return ex
+# endregion
+# region 14 PEMERINGKATAN | proses DSS dan snapshot
 @app.post('/api/rankings')
 # Orkestrator ranking: validasi input -> Fuzzy AHP dan CR -> TOPSIS -> robustness -> simpan snapshot dan audit atomik.
 def compute_rankings():
@@ -921,6 +917,8 @@ def compute_rankings():
           now(),workspace_mode(db),hash_,json.dumps(result,ensure_ascii=False)))
         audit(db,'ranking_computed',{'run_id':cur.lastrowid,'mode':workspace_mode(db),'top':rank['ranked'][0]['candidate_id']})
         return payload(db)
+# endregion
+# region 15 OBSERVASI | rekam, terapkan, hitung ulang
 @app.post('/api/observations')
 # Pencatatan agregat manual tidak langsung mengubah matriks keputusan. Tidak ada kamera atau pipeline CV yang berjalan di sini.
 def observe(data:ObservationInput):
@@ -955,6 +953,8 @@ def apply_observation(observation_id:int):
         db.execute('UPDATE observations SET applied=1 WHERE id=?',(observation_id,))
         audit(db,'observation_applied',{'id':observation_id,'codes':[x[0] for x in updates]})
         return payload(db)
+# endregion
+# region 16 EKSPOR DAN FRONTEND | CSV, JSON, halaman HTML
 def csv_measurements(rows, candidates, criteria):
     """CSV export of the current SQLite workspace, with each row's actual provenance."""
     names={c['id']:c['label'] for c in candidates}
@@ -992,6 +992,6 @@ if STATIC.is_dir():
 @app.get('/')
 def index():
     return FileResponse(STATIC/'index.html',headers={'Cache-Control':'no-store'})
-
 if os.environ.get('VERCEL'):
     initialize()
+# endregion

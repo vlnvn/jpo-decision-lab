@@ -128,3 +128,9 @@ Field data collection and independent expert review remain required; see [the pr
 ## Two-file source layout
 
 The application source is `api/index.py` and `web/index.html`. Older handbook slides and historical documentation refer to the pre-consolidation layout; use function names rather than old line numbers. Tests, deployment configuration, and GeoJSON data remain separate; no research data are included.
+
+### Navigating the code
+
+The source uses numbered, collapsible regions. In VS Code, open either source file and use **Fold All** (`Ctrl+K, Ctrl+0`) or search for a section name or function. Expand the section with the gutter arrow. Backend regions follow the research model, mathematics, storage, then API operations. Frontend regions separate markup, styling, API requests, screens, maps, forms, and events. Follow `onAction` → `mutate` → `compute_rankings` → `calculate_weights` → `topsis` to trace a ranking request.
+
+Spearman correlation uses Python's standard-library `statistics.correlation` on average ranks. Fuzzy AHP and TOPSIS remain implemented explicitly so their equations can be inspected. No new dependencies are required.
