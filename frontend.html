@@ -940,7 +940,7 @@ function boot() {
             render();
         }
         catch (err) {
-            view.innerHTML = `<div class="head"><div><h1>Layanan belum berjalan</h1><p class="subheading">${safe(err.message)}</p><p class="note">Mulai dengan <code>python -m uvicorn api.index:app --host 127.0.0.1 --port 8000</code>, kemudian buka http://127.0.0.1:8000.</p></div></div>`;
+            view.innerHTML = `<div class="head"><div><h1>Layanan belum berjalan</h1><p class="subheading">${safe(err.message)}</p><p class="note">Mulai dengan <code>python -B -m uvicorn backend:app --host 127.0.0.1 --port 8000</code>, kemudian buka http://127.0.0.1:8000.</p></div></div>`;
             document.getElementById('api-status').className = 'connection offline';
             document.getElementById('api-status').textContent = 'API tidak tersambung';
         }
