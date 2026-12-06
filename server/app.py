@@ -197,14 +197,15 @@ def payload(db,compact=False):
     complete={(r['candidate_id'],r['code']) for r in measures if r['checked']}
     mode=dbs.mode(db)
     judgment_status=[]
+    sizes=group_sizes_for(db)
     for e in ordered_experts(db):
-        levels=[level_status(e['judgments'][lev],lev,group_sizes_for(db)) for lev in LEVELS]
+        levels=[level_status(e['judgments'][lev],lev,sizes) for lev in LEVELS]
         judgment_status.append({'expert_id':e['id'],'levels':levels,
             'complete':all(s['complete'] for s in levels),'consistent':all(s['consistent'] for s in levels)})
     readiness={'measured':len(complete),'expected':len(candidates)*len(criteria), 'complete':len(complete)==len(candidates)*len(criteria), 'experts':len(experts), 'mode':mode,'coordinates_verified':sum(c['coordinate_verified'] for c in candidates),'identities_verified':sum(c['identity_verified'] for c in candidates),
                'identities_required':mode=='field','judgments_complete':bool(judgment_status) and all(s['complete'] and s['consistent'] for s in judgment_status),
                'has_baseline':bool(rows)}
-    result={'paper':PAPER_TITLE,'mode':mode,'candidates':candidates,'criteria':criteria,'groups':GROUPS,'measurements':measures,'experts':experts,'judgments':judgments,'judgment_status':judgment_status,'observations':observations,'runs':runs,'readiness':readiness,'references':REFERENCES,'assumptions':ASSUMPTIONS,'dataset_hash':fingerprint,'app_version':'2.0.0'}
+    result={'paper':PAPER_TITLE,'mode':mode,'candidates':candidates,'criteria':criteria,'paper_criteria':[dict(zip(('code','group_index','label','direction','unit','definition'),row)) for row in CRITERIA],'groups':GROUPS,'measurements':measures,'experts':experts,'judgments':judgments,'judgment_status':judgment_status,'observations':observations,'runs':runs,'readiness':readiness,'references':REFERENCES,'assumptions':ASSUMPTIONS,'dataset_hash':fingerprint,'app_version':'2.0.0'}
     if not compact:result['audit']=all_rows(db,'audit','id DESC')[:60]
     return result
 

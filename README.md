@@ -13,7 +13,7 @@ A local research application for comparing **priority for further JPO feasibilit
 - **Map:** Leaflet 1.9.4 + MapLibre GL Leaflet. The default street basemap is OpenFreeMap Positron vector tiles (no API key); the Jalan tab uses OpenStreetMap raster tiles, also as fallback if vector rendering fails. A locally sourced GeoJSON outlines Jatinangor; everything outside is muted. When external map services are unreachable, only the source-derived boundary preview is shown, explicitly without fabricated roads. Four source-attributed **landmark reference markers** appear for orientation; distinct surveyed JPO markers require a user-confirmed coordinate with source. See [geographic provenance](docs/GEO_SOURCE.md).
 - **Tests:** API, mathematical cases, provenance, simulation isolation, and responsive UI (320–2560 px).
 
-The original four candidates and the 14 definitions from Table II are **research configuration**, not observations. A candidate label/coordinate, 56 measurement values, sources, judgments, observations, and result snapshots are loaded from SQLite. Changing an entry makes the most recent run **stale** until it is recalculated.
+The original four candidates and the 14 definitions from Table II are the default **research configuration**, not observations. Candidate records can be added or removed (at least two remain), and the active criterion list can be configured before collecting research data. The five manuscript groups are preserved. Original criterion definitions cannot be repurposed under the same code. Custom criteria require documented input; synthetic generation supports the unmodified paper catalog only. A candidate label/coordinate, 56 measurement values, sources, judgments, observations, and result snapshots are loaded from SQLite. Changing an entry makes the most recent run **stale** until it is recalculated.
 
 ## Start locally: first checkout (Windows PowerShell)
 
@@ -113,3 +113,9 @@ python -m scripts.generate_demo_csv --seed 202611 --output examples/synthetic_de
 ```
 
 The application also has **Unduh CSV pengukuran**, which exports current SQLite records in the same format with origin and source fields. See [`docs/SYNTHETIC_DATA.md`](docs/SYNTHETIC_DATA.md) and [`docs/MAP_REVIEW.md`](docs/MAP_REVIEW.md) for critical review gates.
+
+## Managing the study configuration and importing CSV
+
+Use **Kelola kandidat** on the overview to add or remove alternatives. IDs are persistent; removing an alternative deletes its associated measurements and observations but retains past ranking snapshots (now stale). Use **Kelola kriteria** on Data penelitian before collecting measurements or expert judgments; export and clear the workspace before structural changes. Each of the five paper groups requires 1–9 active subcriteria because the documented Saaty RI table covers matrices up to size nine. The paper catalog can be restored. Custom definitions change the research model and require supervisor approval.
+
+Use **Impor CSV** on Data penelitian or POST /api/import/measurements.csv with a JSON body containing csv_text and confirm=IMPORT_FIELD_MEASUREMENTS. Required columns: candidate_id, criterion_code, value, origin, checked, source, period. Only origin=field is accepted; checked must be 0 or 1, but imported values always enter as unchecked drafts. Existing pairs are updated atomically; malformed, duplicate, unknown or invalid rows abort the complete import. No empirical validation is implied by import or a checked flag.

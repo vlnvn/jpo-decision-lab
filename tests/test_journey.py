@@ -69,3 +69,26 @@ def test_real_user_path_with_synthetic_data(client):
         assert page.get_by_text('Aktivitas penelitian').count()>0
         assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
         browser.close()
+
+def test_dynamic_controls_available_without_new_navigation(client):
+    with sync_playwright() as p:
+        exe=os.environ.get('CHROMIUM_PATH') or shutil.which('chromium')
+        browser=p.chromium.launch(headless=True,args=['--no-sandbox'],**({'executable_path':exe} if exe else {}))
+        page=browser.new_page(viewport={'width':1440,'height':900})
+        page.set_content(HTML)
+        page.add_style_tag(content=CSS)
+        data=client.get('/api/workspace').json()
+        geo=client.get('/api/geography/jatinangor').json()
+        page.evaluate('([data,geo])=>{window.fetch=async url=>({ok:true,status:200,json:async()=>String(url).includes("geography/jatinangor")?geo:data})}',[data,geo])
+        page.add_script_tag(content=JS)
+        page.get_by_role('button',name='Kelola kandidat').click()
+        assert page.get_by_role('heading',name='Kelola kandidat').count()==1
+        page.get_by_role('button',name='Tutup').click()
+        page.get_by_role('button',name='Data penelitian').click()
+        page.get_by_role('button',name='Kelola kriteria').click()
+        assert page.get_by_role('heading',name='Kelola kriteria').count()==1
+        page.get_by_role('button',name='Tutup').click()
+        page.get_by_role('button',name='Impor CSV').click()
+        assert page.locator('input[type=file]').count()==1
+        assert page.locator('.sidebar nav button').count()==6
+        browser.close()
