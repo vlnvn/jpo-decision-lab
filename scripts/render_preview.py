@@ -4,12 +4,12 @@ from pathlib import Path
 import re,json,os,shutil
 from playwright.sync_api import sync_playwright
 from fastapi.testclient import TestClient
-from server.app import app
+from api.index import app
 ROOT=Path(__file__).resolve().parents[1]
 # Buang referensi eksternal, lalu sisipkan CSS dan JS repo langsung agar preview offline dapat direproduksi.
-html=re.sub(r'<script[^>]*>.*?</script>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
-css=(ROOT/'web/styles.css').read_text(encoding='utf-8')+'\n'+(ROOT/'web/studio.css').read_text(encoding='utf-8')
-js=(ROOT/'web/app.js').read_text(encoding='utf-8')
+html=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
+css = re.search(r'<style>(.*?)</style>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+js = re.search(r'<script>(.*?)</script>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
 folder=ROOT/'preview';folder.mkdir(exist_ok=True)
 with TestClient(app) as c:
     data=c.get('/api/workspace').json();geo=c.get('/api/geography/jatinangor').json()

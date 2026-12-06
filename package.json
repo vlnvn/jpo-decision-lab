@@ -1,1 +1,1 @@
-{"name":"jpo-decision-lab","version":"2.0.0","private":true,"description":"Evidence-traceable local research decision workbench","scripts":{"test":"python -m pytest tests -q","start":"python -m uvicorn server.app:app --host 127.0.0.1 --port 8000"}}
+{"name":"jpo-decision-lab","version":"2.0.0","private":true,"description":"Evidence-traceable local research decision workbench","scripts":{"test":"python -m pytest tests -q","start":"python -m uvicorn api.index:app --host 127.0.0.1 --port 8000"}}

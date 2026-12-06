@@ -1,8 +1,8 @@
 from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
-from server import database
-from server.app import app
+from api import index as database
+from api.index import app
 
 @pytest.fixture
 def client(tmp_path,monkeypatch):

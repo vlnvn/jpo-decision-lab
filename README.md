@@ -25,12 +25,12 @@ cd jpo-decision-lab
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python -m uvicorn server.app:app --host 127.0.0.1 --port 8000
+python -m uvicorn api.index:app --host 127.0.0.1 --port 8000
 ```
 
 Open **http://127.0.0.1:8000/**. Stop the server with `Ctrl+C`.
 
-If PowerShell blocks the venv activation script, run `.venv\Scripts\python.exe -m pip install -r requirements.txt` and `.venv\Scripts\python.exe -m uvicorn server.app:app --host 127.0.0.1 --port 8000` directly; no execution-policy change is necessary.
+If PowerShell blocks the venv activation script, run `.venv\Scripts\python.exe -m pip install -r requirements.txt` and `.venv\Scripts\python.exe -m uvicorn api.index:app --host 127.0.0.1 --port 8000` directly; no execution-policy change is necessary.
 
 macOS/Linux:
 
@@ -40,7 +40,7 @@ cd jpo-decision-lab
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m uvicorn server.app:app --host 127.0.0.1 --port 8000
+python -m uvicorn api.index:app --host 127.0.0.1 --port 8000
 ```
 
 ## Existing clone: update instead of cloning again
@@ -52,7 +52,7 @@ git status
 git fetch origin
 git pull --ff-only origin main
 python -m pip install -r requirements.txt
-python -m uvicorn server.app:app --host 127.0.0.1 --port 8000
+python -m uvicorn api.index:app --host 127.0.0.1 --port 8000
 ```
 
 If `git status` shows local edits, commit them to a separate branch or stash them after checking their contents before pulling. Do **not** use `git reset --hard` to solve an update conflict: it destroys uncommitted work. Restart the server after updating. Your database stays in `data/jpo.sqlite3` and is ignored by Git.
@@ -76,7 +76,7 @@ For a realistic, step-by-step evaluation, use [Panduan uji coba](docs/USER_TEST.
 python -m pip install -r requirements-dev.txt
 python -m playwright install chromium
 python -m pytest tests -q
-node --check web/app.js
+python -c "import re,pathlib; print(re.search(r'<script>(.*?)</script>', pathlib.Path('web/index.html').read_text(encoding='utf-8'), re.S).group(1))" | node --check
 ```
 
 CI runs the same domain/API tests and browser checks. On a machine where Chromium is available as a system executable, the browser tests use it automatically. `CHROMIUM_PATH` overrides the executable path.
@@ -85,12 +85,9 @@ CI runs the same domain/API tests and browser checks. On a machine where Chromiu
 
 | Path | Responsibility |
 | --- | --- |
-| `server/catalog.py` | Paper-derived, versioned criteria and candidate seed definitions |
-| `server/database.py` | Transactional SQLite / PostgreSQL storage and audit history |
-| `server/mcdm.py` | Numerically tested Fuzzy AHP, AHP, TOPSIS, sensitivity |
-| `server/demo.py` | Deterministic synthetic scenario and its explicit assumptions |
-| `server/app.py` | API endpoints, input gates, snapshot staleness |
-| `web/` | API client, study UI, styles, source-attributed GeoJSON, district mask and offline fallback |
+| `api/index.py` | Backend: katalog, Fuzzy AHP/TOPSIS, database, simulasi, endpoint |
+| `web/index.html` | Frontend: HTML, CSS, JavaScript dan peta |
+| `web/data/jatinangor.geojson` | Aset data batas wilayah |
 | `tests/` | Unit, API and browser tests |
 | `docs/` | Method decisions, demo provenance, design review, threats and limitations |
 
@@ -127,3 +124,7 @@ On Vercel, set the server-only environment variable `JPO_DATABASE_URL` to a Post
 Without this variable, the Vercel entrypoint remains an explicitly labelled temporary demonstration: SQLite under /tmp is not durable across instances. The UI warns users, and /api/health reports storage=ephemeral and persistent=false. No persistent database service is provisioned by the repository itself. Do not connect valuable or confidential research data to a publicly accessible deployment until the authentication and access-control gaps in SECURITY.md are resolved. Local use requires no external database.
 
 Field data collection and independent expert review remain required; see [the proposed validation protocol](docs/FIELD_VALIDATION.md) and [blank field CSV](examples/field_measurements_template.csv). Neither is a completed field study.
+
+## Two-file source layout
+
+The application source is `api/index.py` and `web/index.html`. Older handbook slides and historical documentation refer to the pre-consolidation layout; use function names rather than old line numbers. Tests, deployment configuration, and GeoJSON data remain separate; no research data are included.

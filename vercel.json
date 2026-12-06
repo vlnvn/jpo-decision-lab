@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "api/index.py": { "includeFiles": "{server,web}/**" }
+    "api/index.py": { "includeFiles": "web/**" }
   }
 }
