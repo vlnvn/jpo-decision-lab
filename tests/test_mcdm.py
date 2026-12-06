@@ -86,3 +86,13 @@ def test_ties_and_undefined_leave_one_out():
     assert result[0]['reversals']==[]
     assert spearman({'a':1,'b':1,'c':3},{'a':1,'b':2,'c':3})==pytest.approx(math.sqrt(3)/2)
     assert spearman({'a':1,'b':1},{'a':1,'b':2}) is None
+
+def test_weights_dynamic_group_sizes():
+    sizes=[5,1,2,3,1]
+    judg={lev:{p:1 for p in pairs(n)} for lev,n in zip(LEVELS,[5,*sizes])}
+    result=calculate_weights([{'name':'Panel test','judgments':judg}],sizes)
+    assert len(result['weights'])==sum(sizes)
+    assert sum(result['weights'])==pytest.approx(1)
+    assert result['local_weights'][1]==[1.]
+    matrix=[[float(j+1) for j in range(sum(sizes))],[float(j+2) for j in range(sum(sizes))]]
+    assert len(sensitivity(matrix,result['weights'],['Benefit']*sum(sizes),group_sizes=sizes))==10

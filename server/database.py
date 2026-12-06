@@ -80,10 +80,13 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 def initialize():
     with connect() as db:
         db.executescript(SCHEMA)
-        for id,label in CANDIDATES:
-            db.execute("INSERT OR IGNORE INTO candidates(id,label,updated_at) VALUES(?,?,?)",(id,label,now()))
-        for row in CRITERIA:
-            db.execute("INSERT OR IGNORE INTO criteria(code,group_index,label,direction,unit,definition) VALUES(?,?,?,?,?,?)",row)
+        if not db.execute("SELECT 1 FROM settings WHERE key='catalog_initialized'").fetchone():
+            for id,label in CANDIDATES:
+                db.execute("INSERT OR IGNORE INTO candidates(id,label,updated_at) VALUES(?,?,?)",(id,label,now()))
+            for row in CRITERIA:
+                db.execute("INSERT OR IGNORE INTO criteria(code,group_index,label,direction,unit,definition) VALUES(?,?,?,?,?,?)",row)
+            db.execute("INSERT INTO settings(key,value) VALUES('catalog_initialized','1')")
+        db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('candidate_sequence','4')")
         db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('mode','empty')")
 
 def audit(db,action,payload):

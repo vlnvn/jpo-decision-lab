@@ -244,3 +244,34 @@ def test_peak_consistency_and_boundary(client):
     ref=client.get('/api/geography/jatinangor').json()['reference_areas'][0]
     point.update(latitude=ref['latitude'],longitude=ref['longitude'])
     assert client.put('/api/candidates/A1',json=point).status_code==200
+
+def test_dynamic_candidates_survive_initialize_and_demo(client):
+    from server import database
+    response=client.post('/api/candidates',json={'label':'Lokasi tambahan uji'})
+    assert response.status_code==200,response.text
+    state=response.json()
+    assert state['readiness']['expected']==70 and state['candidates'][-1]['id']=='A5'
+    assert client.delete('/api/candidates/A2').status_code==200
+    database.initialize()
+    assert 'A2' not in [x['id'] for x in client.get('/api/workspace').json()['candidates']]
+    assert len(demo(client)['measurements'])==56
+    assert len(rank(client)['runs'][0]['result']['topsis']['ranked'])==4
+
+def test_criteria_configuration_and_csv_import(client):
+    state=client.get('/api/workspace').json()
+    rows=state['criteria']+[{'code':'C1.5','group_index':0,'label':'Indikator uji','direction':'Benefit','unit':'unit','definition':'Definisi untuk tes konfigurasi'}]
+    response=client.put('/api/criteria',json={'criteria':rows,'confirm':'REPLACE_CRITERIA'})
+    assert response.status_code==200,response.text
+    assert response.json()['readiness']['expected']==60
+    assert client.post('/api/workspace/demo',json={'seed':123,'confirm':'REPLACE_WORKSPACE_WITH_SYNTHETIC'}).status_code==409
+    header='candidate_id,criterion_code,value,origin,checked,source,period\n'
+    valid='A1,C1.5,1,field,1,Survei uji,Periode uji\n'
+    def load(content):return client.post('/api/import/measurements.csv',json={'csv_text':content,'confirm':'IMPORT_FIELD_MEASUREMENTS'})
+    assert load(header+valid+'A2,C1.5,-1,field,1,Survei uji,Periode uji\n').status_code==422
+    assert not client.get('/api/workspace').json()['measurements']
+    assert load(header+valid+valid).status_code==422
+    assert load(header+valid.replace('field','synthetic')).status_code==422
+    result=load(header+valid)
+    assert result.status_code==200,result.text
+    assert result.json()['measurements'][0]['checked']==0
+    assert client.put('/api/criteria',json={'criteria':state['criteria'],'confirm':'REPLACE_CRITERIA'}).status_code==409

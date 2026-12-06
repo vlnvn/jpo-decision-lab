@@ -18,8 +18,8 @@ class ModelError(ValueError): pass
 def pairs(n):
     return [(i,j) for i in range(n) for j in range(i+1,n)]
 
-def level_size(level):
-    return 5 if level=='main' else GROUP_SIZES[int(level[-1])]
+def level_size(level,group_sizes=GROUP_SIZES):
+    return len(group_sizes) if level=='main' else group_sizes[int(level[-1])]
 
 def tfn(intensity):
     """Saaty intensity -> triangular fuzzy number (l,m,u), bounded to [1/9, 9]."""
@@ -58,9 +58,9 @@ def consistency(matrix):
     ci=max(0.,(lam-n)/(n-1))
     return {'cr':ci/RI[n],'ci':ci,'lambda_max':lam}
 
-def level_status(values, level):
+def level_status(values, level, group_sizes=GROUP_SIZES):
     """Completeness and (when complete) crisp CR of one expert's matrix."""
-    n=level_size(level);total=len(pairs(n))
+    n=level_size(level,group_sizes);total=len(pairs(n))
     filled=sum(1 for p in pairs(n) if p in values)
     status={'level':level,'filled':filled,'total':total,'complete':filled==total,'cr':None,'consistent':None}
     if filled==total:
@@ -77,20 +77,20 @@ def fuzzy_level_weights(matrices):
     triangles=[(t[0]/sums[2],t[1]/sums[1],t[2]/sums[0]) for t in g]
     return normalized([sum(t)/3 for t in triangles]),triangles
 
-def calculate_weights(experts):
+def calculate_weights(experts,group_sizes=GROUP_SIZES):
     if not experts:raise ModelError('Belum ada penilai. Tambahkan minimal satu penilai di Penilaian pakar.')
     # Report every incomplete matrix at once, so the user knows exactly what to fill.
     gaps=[]
     for expert in experts:
         for level in LEVELS:
-            st=level_status(expert['judgments'].get(level,{}),level)
+            st=level_status(expert['judgments'].get(level,{}),level,group_sizes)
             if not st['complete']:gaps.append(f"{expert['name']} · {LEVEL_NAMES[level]} ({st['filled']}/{st['total']})")
     if gaps:raise ModelError('Matriks perbandingan belum lengkap: '+'; '.join(gaps))
     group_weights=[];diagnostics=[];crisp_group_weights=[];fuzzy_triangles=[]
-    for level,n in zip(LEVELS,[5,*GROUP_SIZES]):
+    for level,n in zip(LEVELS,[len(group_sizes),*group_sizes]):
         matrices=[];crisp_matrices=[]
         for expert in experts:
-            values=expert['judgments'][level]
+            values=expert['judgments'].get(level,{})
             cm=judgment_matrix(n,values,False)
             diag=consistency(cm)
             diagnostics.append({'expert':expert['name'],'level':level,'cr':diag['cr']})
@@ -102,8 +102,8 @@ def calculate_weights(experts):
         group_weights.append(weights);fuzzy_triangles.append(triangles)
         crisp_avg=[[geo([m[i][j] for m in crisp_matrices]) for j in range(n)] for i in range(n)]
         crisp_group_weights.append(crisp_weights(crisp_avg))
-    global_weights=normalized([group_weights[0][g]*w for g in range(len(GROUP_SIZES)) for w in group_weights[g+1]])
-    crisp_global=normalized([crisp_group_weights[0][g]*w for g in range(len(GROUP_SIZES)) for w in crisp_group_weights[g+1]])
+    global_weights=normalized([group_weights[0][g]*w for g in range(len(group_sizes)) for w in group_weights[g+1]])
+    crisp_global=normalized([crisp_group_weights[0][g]*w for g in range(len(group_sizes)) for w in crisp_group_weights[g+1]])
     return {'weights':global_weights,'group_weights':group_weights[0],'local_weights':group_weights[1:],
             'fuzzy_group_weights':[list(t) for t in fuzzy_triangles[0]],
             'crisp_weights':crisp_global,'crisp_group_weights':crisp_group_weights[0],'diagnostics':diagnostics}
@@ -131,10 +131,10 @@ def topsis(matrix, weights, directions):
         r['rank']=out[idx-1]['rank'] if idx and abs(out[idx-1]['score']-r['score'])<=1e-10 else idx+1
     return {'ranked':out,'ideal_positive':plus,'ideal_negative':minus,'norms':norms,'zero_norm_columns':[j for j,x in enumerate(norms) if not x]}
 
-def sensitivity(matrix, weights, directions, fraction=.10):
+def sensitivity(matrix, weights, directions, fraction=.10, group_sizes=GROUP_SIZES):
     base={r['candidate_index'] for r in topsis(matrix,weights,directions)['ranked'] if r['rank']==1}
-    scenarios=[];groups=[g for g,n in enumerate(GROUP_SIZES) for _ in range(n)]
-    for g in range(len(GROUP_SIZES)):
+    scenarios=[];groups=[g for g,n in enumerate(group_sizes) for _ in range(n)]
+    for g in range(len(group_sizes)):
         for factor in (1-fraction,1+fraction):
             altered=normalized([v*(factor if groups[j]==g else 1) for j,v in enumerate(weights)])
             rank=topsis(matrix,altered,directions)['ranked']
