@@ -5,9 +5,9 @@ A decision-support system for prioritizing pedestrian overpass (*Jembatan Penyeb
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-API-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![SQLite](https://img.shields.io/badge/SQLite-Storage-003B57?logo=sqlite&logoColor=white)](https://sqlite.org/)
-[![Validation](https://github.com/vlnvn/jpo-decision-lab/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vlnvn/jpo-decision-lab/actions/workflows/ci.yml?query=branch%3Amain)
+[![Validation](https://github.com/vlnvn/jpo-decision-lab/actions/workflows/ci.yml/badge.svg?branch=two-file-validation)](https://github.com/vlnvn/jpo-decision-lab/actions/workflows/ci.yml?query=branch%3Atwo-file-validation)
 
-[Live demo](https://jpo-decision-lab-zeta.vercel.app/) · [API documentation](https://jpo-decision-lab-zeta.vercel.app/api/docs) · [Production source](https://github.com/vlnvn/jpo-decision-lab/tree/main) · [Regression results](https://github.com/vlnvn/jpo-decision-lab/actions/runs/47673286278)
+[Live demo](https://jpo-decision-lab-zeta.vercel.app/) · [API documentation](https://jpo-decision-lab-zeta.vercel.app/api/docs) · [Source code](https://github.com/vlnvn/jpo-decision-lab/tree/defense) · [Regression results](https://github.com/vlnvn/jpo-decision-lab/actions/runs/47675060231)
 
 ## Overview
 
@@ -37,7 +37,7 @@ git clone --single-branch --branch defense https://github.com/vlnvn/jpo-decision
 cd jpo-decision-lab
 
 py -3 -m venv "$env:USERPROFILE\.jpo-defense-venv"
-& "$env:USERPROFILE\.jpo-defense-venv\Scripts\python.exe" -m pip install "fastapi>=0.115,<1" "uvicorn>=0.30,<1" "psycopg[binary]>=3.2,<4"
+& "$env:USERPROFILE\.jpo-defense-venv\Scripts\python.exe" -m pip install "fastapi>=0.121,<1" "uvicorn>=0.30,<1" "psycopg[binary]>=3.2,<4" "shapely>=2.1,<3"
 & "$env:USERPROFILE\.jpo-defense-venv\Scripts\python.exe" -B -m uvicorn backend:app --host 127.0.0.1 --port 8000
 ```
 
@@ -48,7 +48,7 @@ git clone --single-branch --branch defense https://github.com/vlnvn/jpo-decision
 cd jpo-decision-lab
 
 python3 -m venv "$HOME/.jpo-defense-venv"
-"$HOME/.jpo-defense-venv/bin/python" -m pip install "fastapi>=0.115,<1" "uvicorn>=0.30,<1" "psycopg[binary]>=3.2,<4"
+"$HOME/.jpo-defense-venv/bin/python" -m pip install "fastapi>=0.121,<1" "uvicorn>=0.30,<1" "psycopg[binary]>=3.2,<4" "shapely>=2.1,<3"
 "$HOME/.jpo-defense-venv/bin/python" -B -m uvicorn backend:app --host 127.0.0.1 --port 8000
 ```
 
@@ -79,21 +79,60 @@ flowchart LR
     ROB --> API
 ```
 
-This branch is the self-contained local edition. The application is organized into two source files rather than separate packages:
+This branch is the canonical application source for local study and hosted execution. The application is organized into two source files rather than separate packages:
 
 | File | Responsibility |
 | --- | --- |
 | [backend.py](backend.py) | Research catalog, coordinate checks, decision engine, transactions, simulation, and API endpoints |
 | [frontend.html](frontend.html) | HTML, CSS, JavaScript, map rendering, data entry, and result visualization |
 
-The [main branch](https://github.com/vlnvn/jpo-decision-lab/tree/main) retains the deployment configuration, tests, documentation, and separate geographic asset. It is the source for the hosted demo.
+The same two source files are used locally and for Vercel deployments from the `defense` branch. `pyproject.toml` declares the runtime dependencies and the `backend:app` entrypoint. The [main branch](https://github.com/vlnvn/jpo-decision-lab/tree/main) is retained as a historical development reference with documentation and tests; the validation branch contains the regression suite for the current source.
 
 
 ### Navigating the code
 
 The source uses numbered, collapsible regions. In VS Code, open either source file and use **Fold All** (`Ctrl+K, Ctrl+0`) or search for a section name or function. Expand the section with the gutter arrow. Backend regions follow the research model, mathematics, storage, then API operations. Frontend regions separate markup, styling, API requests, screens, maps, forms, and events. Follow `onAction` → `mutate` → `compute_rankings` → `calculate_weights` → `topsis` to trace a ranking request.
 
-Spearman correlation uses Python's standard-library `statistics.correlation` on average ranks. Fuzzy AHP and TOPSIS remain implemented explicitly so their equations can be inspected. No new dependencies are required.
+Spearman correlation uses Python's standard-library `statistics.correlation` on average ranks. Fuzzy AHP and TOPSIS remain implemented explicitly so their equations can be inspected. The implementation also uses `statistics.geometric_mean`, `itertools.combinations` and `groupby`, portable SQL `RETURNING`, and Shapely for the authoritative point-in-polygon check. FastAPI manages database transactions through a function-scoped dependency, committing before sending a successful response.
+
+
+### Source map
+
+| Backend topic | Lines |
+| --- | ---: |
+| Catalog and provenance | 20–61 |
+| Geographic validation | 62–69 |
+| Fuzzy AHP, CR, global weights | 70–168 |
+| TOPSIS | 169–201 |
+| Robustness checks | 202–250 |
+| Database and transactions | 251–346 |
+| Synthetic simulation | 347–400 |
+| FastAPI setup and input schemas | 401–520 |
+| Workspace snapshot | 521–563 |
+| Workspace endpoints | 564–595 |
+| Candidate/criteria configuration | 596–646 |
+| Measurements and CSV | 647–729 |
+| Expert judgments | 730–773 |
+| Ranking orchestration | 774–850 |
+| Observations | 851–884 |
+| Exports and page serving | 885–919 |
+| Embedded GeoJSON | 920–924 |
+
+| Frontend topic | Lines |
+| --- | ---: |
+| CSS and page skeleton | 18–199 |
+| State and utilities | 205–242 |
+| API requests | 243–301 |
+| Overview | 302–316 |
+| Measurements | 317–356 |
+| Expert judgments | 357–421 |
+| Ranking | 422–439 |
+| Observations | 440–462 |
+| History and render | 463–502 |
+| Map | 503–689 |
+| Dialogs and forms | 690–827 |
+| Event dispatch | 828–922 |
+| Startup | 923–945 |
 
 ### Decision model
 
@@ -111,11 +150,11 @@ TOPSIS uses vector normalization, weighted benefit/cost ideal solutions, Euclide
 | Storage and validation | `connect`, `validate_measurement`, `import_measurements` |
 | Simulation and observations | `demo_reset`, `observe`, `apply_observation` |
 
-For detailed method choices and geographic provenance, see the production branch's [method documentation](https://github.com/vlnvn/jpo-decision-lab/blob/main/docs/METHOD.md) and [geographic source notes](https://github.com/vlnvn/jpo-decision-lab/blob/main/docs/GEO_SOURCE.md).
+For detailed method choices and geographic provenance, see the historical development branch's [method documentation](https://github.com/vlnvn/jpo-decision-lab/blob/main/docs/METHOD.md) and [geographic source notes](https://github.com/vlnvn/jpo-decision-lab/blob/main/docs/GEO_SOURCE.md).
 
 ## Validation and limitations
 
-The regression suite covers 86 tests in the [validation run](https://github.com/vlnvn/jpo-decision-lab/actions/runs/47673286278), including mathematical cases, API and transaction tests, PostgreSQL integration, browser interactions, responsive layouts, and embedded GeoJSON equivalence. Tests are maintained outside this minimal branch.
+The regression suite covers 87 tests in the [validation run](https://github.com/vlnvn/jpo-decision-lab/actions/runs/47675060231), including mathematical cases, API and transaction tests, PostgreSQL integration, browser interactions, responsive layouts, and embedded GeoJSON equivalence. Tests are maintained outside this minimal branch.
 
 - Passing software tests does not establish empirical accuracy. Field measurements and independent expert review are still required.
 - The generalized HDX/BPS 2020 boundary and reference landmarks are not legal survey boundaries or verified crossing sites.
@@ -126,4 +165,4 @@ The regression suite covers 86 tests in the [validation run](https://github.com/
 
 Developed as a group research project in Informatics Engineering, Universitas Padjadjaran.
 
-Built with Python, FastAPI, Pydantic, SQLite, psycopg, Leaflet, MapLibre GL, OpenFreeMap, and OpenStreetMap. Geographic data attribution and research references are documented in the source and production branch.
+Built with Python, FastAPI, Pydantic, SQLite, psycopg, Shapely, Leaflet, MapLibre GL, OpenFreeMap, and OpenStreetMap. Geographic data attribution and research references are documented in the source and historical development branch.
