@@ -791,7 +791,7 @@ function boot() {
     }
     async function saveObservation(e) {
         e.preventDefault();
-        const f = new FormData(e.currentTarget);
+        const f = new FormData(e.target);
         const v = f.get('speed_kmh');
         const input = { candidate_id: f.get('candidate_id'), pedestrians_hour: Number(f.get('pedestrians_hour')), peak_15min: Number(f.get('peak_15min')), vehicles_hour: Number(f.get('vehicles_hour')), speed_kmh: v !== '' ? Number(v) : null, calibrated: f.has('calibrated'), source: f.get('source'), period: f.get('period') };
         await mutate('/observations', 'POST', input, 'Observasi tercatat. Klik Terapkan untuk pembaruan nilai.');
