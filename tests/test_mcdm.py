@@ -101,3 +101,11 @@ def test_topsis_scale_stability_for_finite_norms():
     base=topsis([[1,2],[2,1]],[.5,.5],['Benefit','Cost'])['ranked']
     scaled=topsis([[1e200,2e-200],[2e200,1e-200]],[.5,.5],['Benefit','Cost'])['ranked']
     assert [x['score'] for x in scaled]==pytest.approx([x['score'] for x in base])
+
+
+def test_shapely_boundary_includes_vertex_but_not_outside():
+    from backend import boundary, district_covers
+    lng, lat = next(iter(boundary().exterior.coords))
+    assert district_covers(lat, lng)
+    assert not district_covers(0, 0)
+    assert not district_covers(float('nan'), lng)
