@@ -11,12 +11,10 @@ def topsis(matrix, weights, directions):
     # Kolom seluruhnya nol tidak membedakan alternatif dan diberi kontribusi nol, bukan dibagi nol.
     weighted=[[0. if norms[j]==0 else (row[j]/norms[j])*weights[j] for j in range(n)] for row in matrix]
     # Solusi ideal positif/negatif dibentuk dari arah prioritas: Benefit maksimum, Cost minimum (dan sebaliknya).
-    ideal_positive = []; ideal_negative = []
-    for j in range(n):
-        vals=[row[j] for row in weighted]
-        if directions[j] not in ('Benefit','Cost'):raise ModelError('Arah kriteria tidak valid')
-        ideal_positive.append(max(vals) if directions[j]=='Benefit' else min(vals))
-        ideal_negative.append(min(vals) if directions[j]=='Benefit' else max(vals))
+    if any(d not in ('Benefit','Cost') for d in directions):raise ModelError('Arah kriteria tidak valid')
+    columns = list(zip(*weighted))
+    ideal_positive = [(max if d=='Benefit' else min)(col) for col,d in zip(columns,directions)]
+    ideal_negative = [(min if d=='Benefit' else max)(col) for col,d in zip(columns,directions)]
     out=[]
     for i,row in enumerate(weighted):
         # D+ dan D- adalah jarak Euclidean ke solusi ideal. C* = D-/(D+ + D-), bukan probabilitas kecelakaan.

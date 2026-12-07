@@ -2,11 +2,11 @@ import os
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from server.catalog import GROUPS, CRITERIA, REFERENCE_AREAS
-from server.database import DB, all_rows, connect, now, audit, set_mode, workspace_mode, storage_mode
+from server.database import DB, all_rows, connect, now, set_mode, workspace_mode, storage_mode
 from server.map.geometry import geography
 from server.simulation import demo_reset, reset_data
 from server.schemas import CandidateCreate, CandidateUpdate, CriteriaConfig, DemoRequest, ResetRequest, fail
-from server.snapshot import payload, paper_catalog
+from server.snapshot import payload, paper_catalog, changed
 router = APIRouter()
 @router.get('/api/health')
 def health():
@@ -36,8 +36,8 @@ def generate_demo(data:DemoRequest, db: DB):
 @router.post('/api/workspace/clear')
 def clear(data:ResetRequest, db: DB):
     reset_data(db)
-    set_mode(db,'empty');audit(db,'workspace_cleared',{'origin':'user'})
-    return payload(db)
+    set_mode(db,'empty')
+    return changed(db,'workspace_cleared',{'origin':'user'})
 @router.post('/api/candidates')
 def create_candidate(data:CandidateCreate, db: DB):
     name=data.label.strip()
@@ -50,8 +50,7 @@ def create_candidate(data:CandidateCreate, db: DB):
     cid=f'A{n}'
     db.execute("UPDATE settings SET value=? WHERE key='candidate_sequence'",(str(n),))
     db.execute('INSERT INTO candidates(id,label,updated_at) VALUES(?,?,?)',(cid,name,now()))
-    audit(db,'candidate_added',{'id':cid,'label':name})
-    return payload(db)
+    return changed(db,'candidate_added',{'id':cid,'label':name})
 @router.delete('/api/candidates/{candidate_id}')
 def remove_candidate(candidate_id:str, db: DB):
     if workspace_mode(db)=='synthetic':fail(409,'Kosongkan skenario simulasi sebelum mengubah kandidat')
@@ -60,8 +59,7 @@ def remove_candidate(candidate_id:str, db: DB):
     db.execute('DELETE FROM observations WHERE candidate_id=?',(candidate_id,))
     db.execute('DELETE FROM measurements WHERE candidate_id=?',(candidate_id,))
     db.execute('DELETE FROM candidates WHERE id=?',(candidate_id,))
-    audit(db,'candidate_removed',{'id':candidate_id})
-    return payload(db)
+    return changed(db,'candidate_removed',{'id':candidate_id})
 @router.put('/api/criteria')
 def replace_criteria(data:CriteriaConfig, db: DB):
     rows=data.criteria
@@ -78,12 +76,10 @@ def replace_criteria(data:CriteriaConfig, db: DB):
     db.execute('DELETE FROM criteria')
     for r in rows:
         db.execute('INSERT INTO criteria(code,group_index,label,direction,unit,definition) VALUES(?,?,?,?,?,?)',tuple(getattr(r,k) for k in ('code','group_index','label','direction','unit','definition')))
-    audit(db,'criteria_configured',{'codes':[r.code for r in rows]})
-    return payload(db)
+    return changed(db,'criteria_configured',{'codes':[r.code for r in rows]})
 @router.put('/api/candidates/{candidate_id}')
 def update_candidate(candidate_id:str,data:CandidateUpdate, db: DB):
     if not db.execute('SELECT 1 FROM candidates WHERE id=?',(candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
     db.execute('UPDATE candidates SET label=?,latitude=?,longitude=?,coordinate_source=?,coordinate_verified=?,identity_verified=?,note=?,updated_at=? WHERE id=?',(
         data.label.strip(),data.latitude,data.longitude,(data.coordinate_source or '').strip() or None,int(data.coordinate_verified),int(data.identity_verified),data.note.strip(),now(),candidate_id))
-    audit(db,'candidate_changed',{'id':candidate_id,'has_verified_coordinate':data.coordinate_verified})
-    return payload(db)
+    return changed(db,'candidate_changed',{'id':candidate_id,'has_verified_coordinate':data.coordinate_verified})

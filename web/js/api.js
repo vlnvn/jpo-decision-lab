@@ -19,11 +19,9 @@ const request = async function request(path, method = 'GET', payload) {
 // Tidak ada optimistic update: ganti snapshot dan render hanya setelah API berhasil, sehingga data gagal simpan tidak tampil sebagai tersimpan.
 const mutate = async function mutate(path, method, payload, notice) {
     try {
-        const result = await request(path, method, payload);
-        state = result;
+        state = await request(path, method, payload);
         render();
-        if (notice)
-            toast(notice);
+        if (notice) toast(notice);
         return true;
     }
     catch (err) {

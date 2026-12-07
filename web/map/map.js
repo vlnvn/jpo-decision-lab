@@ -76,11 +76,18 @@ const basemapStatus = function basemapStatus(message, level = '') {
     const el=byId('basemap-status');
     if (el) { el.textContent=message;el.dataset.level=level; }
 }
-const activateBasemap = function activateBasemap() {
-    const stage=byId('map-stage');
-    if(stage)stage.classList.add('has-basemap');
+const activateBasemap = () => {
+    byId('map-stage')?.classList.add('has-basemap');
     basemapStatus('Peta jalan tersambung', 'online');
-}
+};
+// Only the active layer can change status; ignore callbacks from a replaced map.
+const monitorBasemap = (layer, emitter, load, error, onError, onTimeout, delay, limit = 1) => {
+    let loaded = false, errors = 0;
+    const pending = () => activeBasemap === layer && !loaded;
+    emitter?.on(load, () => { if (pending()) { loaded = true; activateBasemap(); } });
+    emitter?.on(error, () => { if (pending() && ++errors >= limit) onError(); });
+    mapLoadTimer = setTimeout(() => { if (pending()) onTimeout(); }, delay);
+};
 // Urutan degradasi: vector OpenFreeMap, raster OSM, kemudian outline lokal jika tile tidak tersedia.
 const clearBasemap = function clearBasemap() {
     if(mapLoadTimer){clearTimeout(mapLoadTimer);mapLoadTimer=null;}
@@ -95,19 +102,14 @@ const addBasemap = function addBasemap() {
     byId('map-stage')?.classList.remove('has-basemap');
     basemapStatus('Memuat detail jalan…');
     if(useVector){
-        let loaded=false;
         try{
             const vector=L.maplibreGL({style:'https://tiles.openfreemap.org/styles/positron'});
             activeBasemap=vector.addTo(mapInstance);
             mapInstance.attributionControl.addAttribution('&copy; OpenFreeMap / OpenMapTiles / OpenStreetMap contributors');
             vectorAttribution=true;
-            const gl=vector.getMaplibreMap();
-            if(gl){
-                gl.on('load',()=>{if(activeBasemap===vector){loaded=true;activateBasemap();}});
-                gl.on('error',()=>{if(activeBasemap===vector&&!loaded)fallbackToStreets('Layanan peta minimal tidak tersedia. Menggunakan peta jalan.');});
-            }
-            // Timeout dan pemeriksaan activeBasemap mencegah callback layer lama mengganti layer yang baru dipilih.
-            mapLoadTimer=setTimeout(()=>{if(activeBasemap===vector&&!loaded)fallbackToStreets('Peta minimal lambat merespons. Beralih ke peta jalan.');},9000);
+            monitorBasemap(vector, vector.getMaplibreMap(), 'load', 'error',
+                () => fallbackToStreets('Layanan peta minimal tidak tersedia. Menggunakan peta jalan.'),
+                () => fallbackToStreets('Peta minimal lambat merespons. Beralih ke peta jalan.'), 9000);
         }catch(e){fallbackToStreets('Peta minimal tidak dapat dijalankan. Menggunakan peta jalan.');}
     }else{
         fallbackToStreets(mapStyle==='vector' ? 'Mode minimal memerlukan WebGL. Menggunakan peta jalan.' : 'Memuat peta jalan OpenStreetMap.');
@@ -124,11 +126,10 @@ const fallbackToStreets = function fallbackToStreets(reason) {
         attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
     });
     activeBasemap=raster;
-    let errors=0,loaded=false;
-    raster.on('tileload',()=>{if(activeBasemap===raster&&!loaded){loaded=true;activateBasemap();}});
-    raster.on('tileerror',()=>{if(activeBasemap!==raster||loaded)return;errors++;if(errors>=3)basemapStatus('Peta jalan tidak dapat dimuat. Tersedia pratinjau batas wilayah.', 'offline');});
+    monitorBasemap(raster, raster, 'tileload', 'tileerror',
+        () => basemapStatus('Peta jalan tidak dapat dimuat. Tersedia pratinjau batas wilayah.', 'offline'),
+        () => basemapStatus('Peta jalan belum tersambung. Periksa koneksi internet.', 'offline'), 8000, 3);
     raster.addTo(mapInstance);
-    mapLoadTimer=setTimeout(()=>{if(activeBasemap===raster&&!loaded)basemapStatus('Peta jalan belum tersambung. Periksa koneksi internet.', 'offline');},8000);
 }
 const highlightCandidate = function highlightCandidate(id) {
     selectedCandidate = id;
@@ -184,3 +185,39 @@ const initMap = function initMap() {
         openCandidate(candidate,e.latlng.lat,e.latlng.lng);
     });
 }
+
+// Map-specific actions live beside the geometry and map lifecycle, not the global event dispatcher.
+const startPicking = id => {
+    if (!window.L || !districtRing()) return toast('Pemilihan lewat peta memerlukan Leaflet dan geometri kecamatan. Isi koordinat manual setelah verifikasi sumber.', true);
+    if (!cById(id)) return;
+    close();
+    screen = 'overview';
+    activePinCandidate = id;
+    render();
+    byId('map-stage')?.classList.add('map-picking');
+    toast('Pilih titik penyeberangan di dalam Jatinangor. Hasilnya masih draf sampai sumber koordinat dikonfirmasi.');
+};
+const inspectCandidate = id => {
+    const c = cById(id);
+    if (!c) return;
+    highlightCandidate(id);
+    renderBoundaryIllustration();
+    const point = c.coordinate_verified && Number.isFinite(c.latitude) && Number.isFinite(c.longitude) ? c : referenceFor(id);
+    if (mapInstance && point) mapInstance.flyTo([point.latitude,point.longitude], Math.max(mapInstance.getZoom(),15), {duration:0.7});
+    else toast('Koordinat belum tersedia. Referensi landmark bukan titik penyeberangan.');
+};
+const setMapStyle = style => {
+    mapStyle = style === 'streets' ? 'streets' : 'vector';
+    document.querySelectorAll('[data-action="map-style"]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.style === mapStyle)));
+    addBasemap();
+};
+const toggleMask = () => {
+    mapMasked = !mapMasked;
+    boundaryMask?.setStyle({fillOpacity:mapMasked ? .43 : .08});
+    const el = byId('toggle-mask');
+    if (el) {
+        el.textContent = mapMasked ? 'Redupkan luar' : 'Tampilkan luar';
+        el.setAttribute('aria-pressed',String(mapMasked));
+    }
+    byId('map-stage')?.classList.toggle('map-bright', !mapMasked);
+};

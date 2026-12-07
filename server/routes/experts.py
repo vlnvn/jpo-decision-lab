@@ -1,7 +1,7 @@
 from fastapi import APIRouter
-from server.database import DB, audit, set_mode, workspace_mode
+from server.database import DB, set_mode, workspace_mode
 from server.schemas import ExpertRequest, JudgmentBatch, fail
-from server.snapshot import payload, group_sizes_for
+from server.snapshot import group_sizes_for, changed
 from server.fuzzy_ahp.weights import LEVELS, level_size
 router = APIRouter()
 @router.post('/api/experts')
@@ -11,16 +11,15 @@ def add_expert(data:ExpertRequest, db: DB):
     if len(name)<3:fail(422,'Nama penilai minimal 3 karakter')
     if db.execute('SELECT 1 FROM experts WHERE lower(name)=lower(?)',(name,)).fetchone():fail(409,'Penilai dengan nama tersebut sudah ada')
     cur=db.execute('INSERT INTO experts(name,origin) VALUES(?,?) RETURNING id',(name,'field'))
-    set_mode(db,'field');audit(db,'expert_added',{'id':cur.fetchone()['id']})
-    return payload(db)
+    set_mode(db,'field')
+    return changed(db,'expert_added',{'id':cur.fetchone()['id']})
 @router.delete('/api/experts/{expert_id}')
 def remove_expert(expert_id:int, db: DB):
     if workspace_mode(db)=='synthetic':fail(409,'Panel simulasi hanya dapat dihapus dengan Kosongkan data')
     row=db.execute('SELECT name FROM experts WHERE id=?',(expert_id,)).fetchone()
     if row is None:fail(404,'Penilai tidak ditemukan')
     db.execute('DELETE FROM experts WHERE id=?',(expert_id,))  # FK ON DELETE CASCADE.
-    audit(db,'expert_removed',{'id':expert_id,'name':row['name']})
-    return payload(db)
+    return changed(db,'expert_removed',{'id':expert_id,'name':row['name']})
 @router.put('/api/judgments')
 def update_judgments(data:JudgmentBatch, db: DB):
     if workspace_mode(db)=='synthetic':fail(409,'Skenario simulasi sedang aktif; penilaian simulasi tidak dapat diubah')
@@ -35,6 +34,5 @@ def update_judgments(data:JudgmentBatch, db: DB):
         else:
             db.execute('INSERT INTO judgments(expert_id,level,pair_i,pair_j,intensity) VALUES(?,?,?,?,?) ON CONFLICT(expert_id,level,pair_i,pair_j) DO UPDATE SET intensity=excluded.intensity',(
                 data.expert_id,x.level,x.i,x.j,x.intensity))
-    audit(db,'judgments_updated',{'expert_id':data.expert_id,'count':sum(x.intensity is not None for x in data.pairs),
+    return changed(db,'judgments_updated',{'expert_id':data.expert_id,'count':sum(x.intensity is not None for x in data.pairs),
                                       'cleared':sum(x.intensity is None for x in data.pairs)})
-    return payload(db)

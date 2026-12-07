@@ -3,6 +3,11 @@ const head = function head(title, desc, actions = '') {
     return `<div class="head"><div><h1>${safe(title)}</h1><p class="subheading">${safe(desc)}</p></div>${actions ? `<div class="head-actions">${actions}</div>` : ''}</div>`;
 }
 const button = function button(action, label, kind = 'secondary', attrs = '') { return `<button type="button" class="btn ${kind}" data-action="${safe(action)}" ${attrs}>${safe(label)}</button>`; }
+// Shared tables preserve the accessible region and each screen's responsive CSS classes.
+const table = (headers, rows, options = {}) => {
+    const {label = '', classes = '', wrapper = 'table-scroll'} = options;
+    return `<div class="${wrapper}" ${label ? `tabindex="0" role="region" aria-label="${safe(label)}"` : ''}><table${classes ? ` class="${classes}"` : ''}><thead><tr>${headers.map(h=>`<th>${safe(h)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+};
 // Tampilkan provenance dataset dan keterbatasan penyimpanan; status simulasi tidak berarti hasil survei nyata.
 const banner = function banner() {
     let text = mode() === 'synthetic' ? 'Nilai lokasi dan bobot pakar dibuat untuk menguji aplikasi, bukan hasil survei Jatinangor.' :

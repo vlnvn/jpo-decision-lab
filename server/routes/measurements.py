@@ -1,9 +1,9 @@
 import csv, io
 from fastapi import APIRouter, HTTPException
-from server.database import DB, now, audit, set_mode, workspace_mode
+from server.database import DB, now, set_mode, workspace_mode
 from server.simulation import INTEGER_CODES
 from server.schemas import CSVImport, MeasurementUpdate, fail, number
-from server.snapshot import payload
+from server.snapshot import changed
 router = APIRouter()
 # Validasi semantik Tabel II dipakai oleh input manual dan impor CSV. Kriteria kustom tidak mewarisi aturan kode asli.
 def validate_measurement(data:MeasurementUpdate):
@@ -47,8 +47,7 @@ def update_measurement(data:MeasurementUpdate, db: DB):
         error=pedestrian_pair(db,data.candidate_id)
         if error:fail(422,error+'; tinjau pasangan nilai atau tandai draft terlebih dahulu')
     set_mode(db,'field')
-    audit(db,'measurement_changed',{'candidate':data.candidate_id,'criterion':data.code,'checked':data.checked})
-    return payload(db)
+    return changed(db,'measurement_changed',{'candidate':data.candidate_id,'criterion':data.code,'checked':data.checked})
 @router.post('/api/import/measurements.csv')
 def import_measurements(data:CSVImport, db: DB):
     required={'candidate_id','criterion_code','value','origin','checked','source','period'}
@@ -84,5 +83,4 @@ def import_measurements(data:CSVImport, db: DB):
             if error:fail(422,f'{cid}: {error}')
     set_mode(db,'field')
     # Audit dan semua upsert baru commit jika seluruh file lolos; satu baris gagal membatalkan keseluruhan impor.
-    audit(db,'measurements_imported',{'count':len(seen),'checked':False})
-    return payload(db)
+    return changed(db,'measurements_imported',{'count':len(seen),'checked':False})

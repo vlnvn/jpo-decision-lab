@@ -1,8 +1,8 @@
 import json
 from fastapi import APIRouter
-from server.database import DB, all_rows, now, audit, workspace_mode
+from server.database import DB, now, workspace_mode
 from server.schemas import FEASIBILITY_RULES, fail
-from server.snapshot import payload, group_sizes_for, dataset_fingerprint, ordered_experts
+from server.snapshot import group_sizes_for, dataset_fingerprint, ordered_experts, changed, research_inputs
 from server.fuzzy_ahp.weights import calculate_weights
 from server.topsis.ranking import topsis
 from server.topsis.robustness import sensitivity, leave_one_out, spearman
@@ -11,30 +11,31 @@ router = APIRouter()
 @router.post('/api/rankings')
 # Orkestrator ranking: validasi input -> Fuzzy AHP dan CR -> TOPSIS -> robustness -> simpan snapshot dan audit atomik.
 def compute_rankings(db: DB):
-    c=all_rows(db,'candidates','id');criteria=all_rows(db,'criteria','group_index,code')
-    measurements=all_rows(db,'measurements','candidate_id,code')
-    values={(r['candidate_id'],r['code']):r for r in measurements if r['checked']}
-    if workspace_mode(db) not in ('synthetic','field'):fail(422,'Belum ada data. Mulai simulasi atau isi data penelitian terlebih dahulu.')
+    inputs = research_inputs(db)
+    c, criteria = inputs['candidates'], inputs['criteria']
+    values = {(r['candidate_id'],r['code']):r for r in inputs['measurements'] if r['checked']}
+    mode, sizes = workspace_mode(db), group_sizes_for(db)
+    if mode not in ('synthetic','field'):fail(422,'Belum ada data. Mulai simulasi atau isi data penelitian terlebih dahulu.')
     missing=[f"{x['id']}/{cr['code']}" for x in c for cr in criteria if (x['id'],cr['code']) not in values]
     if missing:
         more=f' dan {len(missing)-8} lainnya' if len(missing)>8 else ''
         fail(422,f"Data belum lengkap: {len(missing)} dari {len(c)*len(criteria)} nilai belum diisi atau belum ditandai diperiksa ({', '.join(missing[:8])}{more}).")
-    if workspace_mode(db)=='field':
+    if mode=='field':
         pending=[x['id'] for x in c if not x['identity_verified']]
         if pending:fail(422,f"Konfirmasi identitas kandidat {', '.join(pending)} terlebih dahulu (Ikhtisar lokasi → ✎ → Nama dan definisi titik sudah dikonfirmasi tim).")
     for x in c:
         error=pedestrian_pair_error(values.get((x['id'],'C2.1')),values.get((x['id'],'C2.2')))
         if error:fail(422,f"{x['id']}: {error}. Perbarui data atau buat ulang simulasi.")
-    experts=ordered_experts(db)
+    experts=ordered_experts(db, inputs)
     ids=[x['id'] for x in c]
     try:
-        weights=calculate_weights(experts,group_sizes_for(db))
+        weights=calculate_weights(experts,sizes)
         # Baris = kandidat, kolom = kriteria dalam urutan group_index,code; urutan yang sama dipakai untuk bobot dan arah.
         matrix=[[values[x['id'],cr['code']]['value'] for cr in criteria] for x in c]
         directions=[cr['direction'] for cr in criteria]
         rank=topsis(matrix,weights['weights'],directions)
         comparison=topsis(matrix,weights['crisp_weights'],directions)
-        sens=sensitivity(matrix,weights['weights'],directions,group_sizes=group_sizes_for(db))
+        sens=sensitivity(matrix,weights['weights'],directions,group_sizes=sizes)
         loo=leave_one_out(matrix,weights['weights'],directions)
     except (ValueError,OverflowError,ZeroDivisionError) as exc:fail(422,str(exc))
     for rs in (rank,comparison):
@@ -49,12 +50,13 @@ def compute_rankings(db: DB):
     for x in c:
         reasons=[text for code,rule,text in FEASIBILITY_RULES if (x['id'],code) in values and rule(values[x['id'],code]['value'])]
         if reasons:feasibility.append({'candidate_id':x['id'],'reasons':reasons})
-    previous=db.execute('SELECT id,result_json FROM runs WHERE mode=? ORDER BY id DESC LIMIT 1',(workspace_mode(db),)).fetchone()
+    previous=db.execute('SELECT id,result_json FROM runs WHERE mode=? ORDER BY id DESC LIMIT 1',(mode,)).fetchone()
     change=None
     if previous:
-        old={r['candidate_id']:r for r in json.loads(previous['result_json'])['topsis']['ranked']}
+        previous_result = json.loads(previous['result_json'])
+        old = {r['candidate_id']:r for r in previous_result['topsis']['ranked']}
         # Perbandingan historis hanya dilakukan jika himpunan alternatif dan urutan kode kriteria sama.
-        if set(old)==set(ids) and json.loads(previous['result_json'])['decision_matrix']['criteria']==[cr['code'] for cr in criteria]:
+        if set(old)==set(ids) and previous_result['decision_matrix']['criteria']==[cr['code'] for cr in criteria]:
             new_pos={r['candidate_id']:r['rank'] for r in rank['ranked']}
             old_pos={r['candidate_id']:r['rank'] for r in old.values()}
             rows=[{'candidate_id':r['candidate_id'],'previous_rank':old[r['candidate_id']]['rank'],'rank':r['rank'],
@@ -75,11 +77,10 @@ def compute_rankings(db: DB):
             'criteria_snapshot':criteria,'candidate_snapshot':c,
             'decision_matrix':{'candidates':ids,'criteria':[cr['code'] for cr in criteria],'values':matrix},
             'data_quality':{'period_warnings':period_warnings,'comparable_periods':not bool(period_warnings)},
-            'type':'SIMULATION' if workspace_mode(db)=='synthetic' else 'FIELD_UNVALIDATED',
+            'type':'SIMULATION' if mode=='synthetic' else 'FIELD_UNVALIDATED',
             'disclaimer':'Prioritas kajian lanjutan, bukan rekomendasi konstruksi',
             'methods':'Buckley fuzzy geometric mean / centroid / normalized vector TOPSIS'}
-    hash_=dataset_fingerprint(db)
+    hash_=dataset_fingerprint(db, inputs)
     cur=db.execute('INSERT INTO runs(created_at,mode,dataset_hash,result_json) VALUES(?,?,?,?) RETURNING id',(
-      now(),workspace_mode(db),hash_,json.dumps(result,ensure_ascii=False)))
-    audit(db,'ranking_computed',{'run_id':cur.fetchone()['id'],'mode':workspace_mode(db),'top':rank['ranked'][0]['candidate_id']})
-    return payload(db)
+      now(),mode,hash_,json.dumps(result,ensure_ascii=False)))
+    return changed(db,'ranking_computed',{'run_id':cur.fetchone()['id'],'mode':mode,'top':rank['ranked'][0]['candidate_id']})

@@ -1,10 +1,8 @@
 'use strict';
 const start = async function start() {
     try {
-        const result = await Promise.allSettled([request('/workspace'),request('/geography/jatinangor')]);
-        if(result[0].status !== 'fulfilled') throw result[0].reason;
-        state=result[0].value;
-        geography=result[1].status === 'fulfilled' ? result[1].value : null;
+        // Workspace is required; failure to fetch geography does not block research.
+        [state, geography] = await Promise.all([request('/workspace'), request('/geography/jatinangor').catch(() => null)]);
         render();
     }
     catch (err) {

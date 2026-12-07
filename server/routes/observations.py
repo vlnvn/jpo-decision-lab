@@ -1,7 +1,7 @@
 from fastapi import APIRouter
-from server.database import DB, now, audit, workspace_mode
+from server.database import DB, now, workspace_mode
 from server.schemas import ObservationInput, fail
-from server.snapshot import payload
+from server.snapshot import changed
 from server.routes.measurements import MEASUREMENT_UPSERT
 router = APIRouter()
 @router.post('/api/observations')
@@ -14,8 +14,7 @@ def observe(data:ObservationInput, db: DB):
         fail(409,'Hitung peringkat awal (baseline) di Pemeringkatan sebelum mencatat observasi')
     cur=db.execute('INSERT INTO observations(candidate_id,pedestrians_hour,peak_15min,vehicles_hour,speed_kmh,calibrated,source,period,origin,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id',(
         data.candidate_id,data.pedestrians_hour,data.peak_15min,data.vehicles_hour,data.speed_kmh,int(data.calibrated),data.source.strip(),data.period.strip(),'synthetic' if mode=='synthetic' else 'field',now()))
-    audit(db,'observation_recorded',{'id':cur.fetchone()['id'],'origin':mode})
-    return payload(db)
+    return changed(db,'observation_recorded',{'id':cur.fetchone()['id'],'origin':mode})
 @router.post('/api/observations/{observation_id}/apply')
 # Penerapan eksplisit memutakhirkan indikator terkait; hasil baseline menjadi stale sampai dihitung ulang oleh pengguna.
 def apply_observation(observation_id:int, db: DB):
@@ -34,5 +33,4 @@ def apply_observation(observation_id:int, db: DB):
         db.execute(MEASUREMENT_UPSERT,(
            obs['candidate_id'],code,val,f"Observation #{observation_id}: {obs['source']}",obs['period'],origin,1,now()))
     db.execute('UPDATE observations SET applied=1 WHERE id=?',(observation_id,))
-    audit(db,'observation_applied',{'id':observation_id,'codes':[x[0] for x in updates]})
-    return payload(db)
+    return changed(db,'observation_applied',{'id':observation_id,'codes':[x[0] for x in updates]})

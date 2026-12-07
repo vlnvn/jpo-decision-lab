@@ -1,8 +1,7 @@
 'use strict';
 // Urutan kriteria harus sama dengan backend karena indeks pasangan pakar mengacu pada posisi kolom.
 const levelCriteria = function levelCriteria() {
-    if (selectedLevel === 'main')
-        return state.groups;
+    if (selectedLevel === 'main') return state.groups;
     const idx = Number(selectedLevel.slice(-1));
     return state.criteria.filter(r => r.group_index === idx).map(r => `${r.code} ${r.label}`);
 }
@@ -27,10 +26,7 @@ const judgmentOverview = function judgmentOverview() {
 }
 // Hanya pasangan segitiga atas yang diisi. Pilihan negatif adalah arah preferensi B; resiprokal dihitung di server.
 const weights = function weights() {
-    if (!state.experts.length)
-        selectedExpert = null;
-    else if (!state.experts.some(e => e.id === Number(selectedExpert)))
-        selectedExpert = state.experts[0].id;
+    if (!state.experts.some(e => e.id === Number(selectedExpert))) selectedExpert = state.experts[0]?.id ?? null;
     const expert = state.experts.find(e => e.id === Number(selectedExpert));
     const crit = levelCriteria();
     const existing = new Map(state.judgments.filter(j => j.expert_id === Number(selectedExpert) && j.level === selectedLevel).map(j => [`${j.pair_i}-${j.pair_j}`, j.intensity]));

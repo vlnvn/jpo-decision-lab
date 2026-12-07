@@ -58,14 +58,12 @@ def level_status(values, level, group_sizes=GROUP_SIZES):
         status.update(cr=cr,consistent=cr<=CR_LIMIT+1e-12)
     return status
 def fuzzy_level_weights(matrices):
-    n=len(matrices[0])
-    # Agregasi judgment beberapa pakar per komponen TFN dengan geometric mean (AIJ), bukan rata-rata skor akhir.
-    aggregated=[[[geo([m[i][j][k] for m in matrices]) for k in range(3)] for j in range(n)] for i in range(n)]
-    # Buckley: r_i adalah geometric mean setiap baris fuzzy; jumlah r_i dihitung per komponen.
-    row_means=[[geo([t[k] for t in row]) for k in range(3)] for row in aggregated]
-    total_fuzzy=[sum(t[k] for t in row_means) for k in range(3)]
-    # Perkalian dengan invers fuzzy dari jumlah seluruh r_i: (l/sum_u, m/sum_m, u/sum_l).
-    fuzzy_weights=[(t[0]/total_fuzzy[2],t[1]/total_fuzzy[1],t[2]/total_fuzzy[0]) for t in row_means]
+    # AIJ: agregasi komponen TFN antar pakar; Buckley: geometric mean per baris.
+    aggregated = [[tuple(map(geo, zip(*cell))) for cell in zip(*rows)] for rows in zip(*matrices)]
+    row_means = [tuple(map(geo, zip(*row))) for row in aggregated]
+    # Invers jumlah TFN membalik urutan lower/upper sebelum pembagian komponen.
+    inverse_denominator = tuple(map(sum, zip(*row_means)))[::-1]
+    fuzzy_weights = [tuple(a/b for a,b in zip(row,inverse_denominator)) for row in row_means]
     # Centroid (l+m+u)/3 mengubah TFN menjadi angka crisp; normalisasi akhir diperlukan.
     return normalized([sum(t)/3 for t in fuzzy_weights]), fuzzy_weights
 def calculate_weights(experts,group_sizes=GROUP_SIZES):
@@ -76,7 +74,7 @@ def calculate_weights(experts,group_sizes=GROUP_SIZES):
             st=level_status(expert['judgments'].get(level,{}),level,group_sizes)
             if not st['complete']:gaps.append(f"{expert['name']} · {LEVEL_NAMES[level]} ({st['filled']}/{st['total']})")
     if gaps:raise ModelError('Matriks perbandingan belum lengkap: '+'; '.join(gaps))
-    group_weights=[];diagnostics=[];crisp_group_weights=[];fuzzy_triangles=[]
+    group_weights, diagnostics, crisp_group_weights, fuzzy_triangles = [], [], [], []
     for level,n in zip(LEVELS,[len(group_sizes),*group_sizes]):
         matrices=[];crisp_matrices=[]
         for expert in experts:
@@ -90,11 +88,11 @@ def calculate_weights(experts,group_sizes=GROUP_SIZES):
             crisp_matrices.append(cm)
         weights,triangles=fuzzy_level_weights(matrices)
         group_weights.append(weights);fuzzy_triangles.append(triangles)
-        crisp_avg=[[geo([m[i][j] for m in crisp_matrices]) for j in range(n)] for i in range(n)]
+        crisp_avg = [list(map(geo, zip(*rows))) for rows in zip(*crisp_matrices)]
         crisp_group_weights.append(crisp_weights(crisp_avg))
     # Bobot global subkriteria = bobot kelompok induk x bobot lokal; urutannya harus sama dengan kolom matriks TOPSIS.
-    global_weights=normalized([group_weights[0][g]*w for g in range(len(group_sizes)) for w in group_weights[g+1]])
-    crisp_global=normalized([crisp_group_weights[0][g]*w for g in range(len(group_sizes)) for w in crisp_group_weights[g+1]])
-    return {'weights':global_weights,'group_weights':group_weights[0],'local_weights':group_weights[1:],
+    def global_weights(levels):
+        return normalized([parent*local for parent,group in zip(levels[0],levels[1:]) for local in group])
+    return {'weights':global_weights(group_weights),'group_weights':group_weights[0],'local_weights':group_weights[1:],
             'fuzzy_group_weights':[list(t) for t in fuzzy_triangles[0]],
-            'crisp_weights':crisp_global,'crisp_group_weights':crisp_group_weights[0],'diagnostics':diagnostics}
+            'crisp_weights':global_weights(crisp_group_weights),'crisp_group_weights':crisp_group_weights[0],'diagnostics':diagnostics}
