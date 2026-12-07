@@ -1,3 +1,4 @@
+'use strict';
 const openGuide = function openGuide() {
     const steps=[
         ['Buat skenario', `Gunakan seed 202611 dan katalog asli paper. Workspace akan diisi ${state.readiness.expected} nilai dan penilaian pakar berlabel simulasi. Data lama tergantikan.`],

@@ -34,4 +34,4 @@ const modeLabel = () => ({ synthetic: 'Simulasi', field: 'Input pengguna', empty
 // Indeks komposit kandidat|kode membuat lookup pengukuran per sel tanpa mencari seluruh array berulang.
 const dataMap = () => new Map(state.measurements.map(r => [r.candidate_id + '|' + r.code, r]));
 const toast = function toast(message, err = false) { flashEl.textContent = message; flashEl.classList.toggle('error', err); flashEl.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { flashEl.hidden = true; }, 5200); }
-// Satu jalur komunikasi JSON same-origin; backend menentukan hasil validasi dan status HTTP. GET tidak memakai cache.
+const selectOptions = function selectOptions(items, current, allowBlank = false) { return (allowBlank ? '<option value="">Pilih…</option>' : '') + items.map(([value, label]) => `<option value="${safe(value)}" ${String(value) === String(current) ? 'selected' : ''}>${safe(label)}</option>`).join(''); }

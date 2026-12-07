@@ -1,136 +1,135 @@
 # JPO Decision Lab
 
-A local research application for comparing **priority for further JPO feasibility assessment** in Jatinangor. Based on the team's seven-page manuscript, *Model Pendukung Keputusan untuk Memprioritaskan Lokasi Jembatan Penyeberangan Orang di Jatinangor*, especially Section IV and Table II.
+A research decision-support system for prioritizing pedestrian overpass (*Jembatan Penyeberangan Orang*, JPO) locations in Jatinangor, Indonesia, using hierarchical Fuzzy AHP and TOPSIS.
 
-**Project status: full-stack research prototype, not a traffic engineering product.** The system does not decide whether a pedestrian overpass should be built. No measured pedestrian counts, crashes, expert preferences, or precise crossing coordinates are supplied as field findings.
+[![Validation](https://github.com/vlnvn/jpo-decision-lab/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vlnvn/jpo-decision-lab/actions/workflows/ci.yml?query=branch%3Amain)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Leaflet](https://img.shields.io/badge/Leaflet-1.9.4-199900?logo=leaflet&logoColor=white)](https://leafletjs.com/)
+
+[Live demo](https://jpo-decision-lab-zeta.vercel.app/) · [API documentation](https://jpo-decision-lab-zeta.vercel.app/api/docs) · [Validation runs](https://github.com/vlnvn/jpo-decision-lab/actions)
+
+## Overview
+
+The default research configuration uses four candidate areas and 14 indicators within five groups: safety, pedestrian demand, accessibility, technical feasibility, and economics. The application supports configurable alternatives and subcriteria, source-attributed measurements and CSV imports, expert pairwise judgments, Fuzzy AHP weights, TOPSIS rankings, sensitivity analysis, rank-reversal checks, Spearman correlation, manual observations, and result exports.
+
+The default catalog is not an observed dataset. The synthetic demonstration is reproducible but does not establish actual Jatinangor rankings or construction feasibility.
+
+## Quick start
+
+Requires Python 3.11 or later, Git, and a modern browser.
+
+```powershell
+git clone --branch main https://github.com/vlnvn/jpo-decision-lab.git
+cd jpo-decision-lab
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn api.index:app --host 127.0.0.1 --port 8000
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). API documentation is available at [/api/docs](http://127.0.0.1:8000/api/docs). Stop the server with Ctrl+C.
+
+On Linux/macOS, create the environment with `python3 -m venv .venv`, then use `.venv/bin/python` in place of the Windows Python executable.
 
 ## Architecture
 
-- **Web UI:** HTML, CSS, JavaScript; API-backed rather than hardcoded arrays of survey values.
-- **API:** FastAPI (Python), input validation with Pydantic.
-- **Database:** local SQLite with WAL, or PostgreSQL via `JPO_DATABASE_URL` for durable external storage.
-- **Decision engine:** Python implementation of hierarchical Fuzzy AHP (Buckley geometric mean), conventional AHP comparison, TOPSIS, and ±10% weight sensitivity.
-- **Map:** Leaflet 1.9.4 + MapLibre GL Leaflet. The default street basemap is OpenFreeMap Positron vector tiles (no API key); the Jalan tab uses OpenStreetMap raster tiles, also as fallback if vector rendering fails. A locally sourced GeoJSON outlines Jatinangor; everything outside is muted. When external map services are unreachable, only the source-derived boundary preview is shown, explicitly without fabricated roads. Four source-attributed **landmark reference markers** appear for orientation; distinct surveyed JPO markers require a user-confirmed coordinate with source. See [geographic provenance](docs/GEO_SOURCE.md).
-- **Tests:** API, mathematical cases, provenance, simulation isolation, and responsive UI (320–2560 px).
-
-The original four candidates and the 14 definitions from Table II are the default **research configuration**, not observations. Candidate records can be added or removed (at least two remain), and the active criterion list can be configured before collecting research data. The five manuscript groups are preserved. Original criterion definitions cannot be repurposed under the same code. Custom criteria require documented input; synthetic generation supports the unmodified paper catalog only. A candidate label/coordinate, 56 measurement values, sources, judgments, observations, and result snapshots are loaded from SQLite. Changing an entry makes the most recent run **stale** until it is recalculated.
-
-## Start locally: first checkout (Windows PowerShell)
-
-Prerequisites: **Git**, **Python 3.11+**, modern browser, and internet for initial dependency installation and loading live map tiles. Do not use GitHub Pages: it cannot execute the Python API.
-
-```powershell
-git clone https://github.com/vlnvn/jpo-decision-lab.git
-cd jpo-decision-lab
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m uvicorn api.index:app --host 127.0.0.1 --port 8000
+```mermaid
+flowchart LR
+    UI["Browser · HTML/CSS/JS"] <-->|"HTTP / JSON"| API["FastAPI routers"]
+    API <--> DB[("SQLite / PostgreSQL")]
+    API --> AHP["Fuzzy AHP"]
+    AHP --> TOPSIS["TOPSIS"]
+    TOPSIS --> CHECK["Robustness checks"]
+    CHECK --> API
+    API --> MAP["Shapely · GeoJSON"]
 ```
 
-Open **http://127.0.0.1:8000/**. Stop the server with `Ctrl+C`.
+### Repository layout
 
-If PowerShell blocks the venv activation script, run `.venv\Scripts\python.exe -m pip install -r requirements.txt` and `.venv\Scripts\python.exe -m uvicorn api.index:app --host 127.0.0.1 --port 8000` directly; no execution-policy change is necessary.
-
-macOS/Linux:
-
-```bash
-git clone https://github.com/vlnvn/jpo-decision-lab.git
-cd jpo-decision-lab
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m uvicorn api.index:app --host 127.0.0.1 --port 8000
+```text
+api/index.py                    # FastAPI entrypoint and static assets
+server/
+  catalog.py                    # Research criteria and sources
+  database.py                   # SQL schema, transactions, persistence
+  schemas.py                    # Pydantic validation
+  simulation.py                 # Seeded synthetic data
+  snapshot.py                   # Workspace readiness, data hashes, history
+  fuzzy_ahp/weights.py           # TFNs, CR, Buckley, hierarchical weights
+  topsis/ranking.py              # Normalization, ideals, distances, scores
+  topsis/robustness.py           # Sensitivity, rank reversal, Spearman
+  map/geometry.py                # Shapely point-in-polygon validation
+  routes/                        # FastAPI feature-specific endpoints
+    workspace.py                 # Candidate and criterion management
+    measurements.py              # Measurements and CSV import
+    experts.py                   # Pairwise judgments
+    ranking.py                   # Full decision pipeline
+    observations.py              # Apply manual aggregate observations
+    exports.py                   # CSV, JSON and HTML response
+web/
+  index.html                     # Page shell
+  styles/base.css                # Shared design
+  js/                            # State, API, screen views, forms, events
+  map/                           # Map rendering and styling
+  data/jatinangor.geojson         # Versioned geographic reference asset
+tests/                           # Automated regression tests
+docs/                            # Research and development notes
+requirements.txt                 # Runtime dependencies
+vercel.json                      # Deployment configuration
 ```
 
-## Existing clone: update instead of cloning again
+The runtime uses FastAPI, Pydantic, SQLite/psycopg, Shapely, Python standard-library mathematics, Leaflet and MapLibre. The browser uses small deferred scripts in a defined order and shared lexical state, without a bundler or additional UI framework. Application source is guarded by a regression test requiring fewer than 2,000 physical lines across `api/`, `server/` and `web/` (Python, HTML, CSS and JavaScript). Tests, documentation, tooling, and geographic data assets are separate from that count.
 
-Open PowerShell inside the existing `jpo-decision-lab` directory:
+### Where to find the code
 
-```powershell
-git status
-git fetch origin
-git pull --ff-only origin main
-python -m pip install -r requirements.txt
-python -m uvicorn api.index:app --host 127.0.0.1 --port 8000
-```
+| Concept | File / function |
+| --- | --- |
+| Catalog and benefit/cost | [server/catalog.py](server/catalog.py) |
+| TFN and reciprocal matrices | [weights.py](server/fuzzy_ahp/weights.py) · `tfn`, `judgment_matrix` |
+| Consistency Ratio | [weights.py](server/fuzzy_ahp/weights.py) · `consistency` |
+| Buckley and global weights | [weights.py](server/fuzzy_ahp/weights.py) · `fuzzy_level_weights`, `calculate_weights` |
+| TOPSIS | [ranking.py](server/topsis/ranking.py) · `topsis` |
+| Robustness checks | [robustness.py](server/topsis/robustness.py) |
+| Ranking endpoint | [routes/ranking.py](server/routes/ranking.py) · `compute_rankings` |
+| Database transactions | [database.py](server/database.py) · `connect`, `transaction` |
+| Measurement validation and import | [routes/measurements.py](server/routes/measurements.py) |
+| Map and verified coordinates | [geometry.py](server/map/geometry.py), [map.js](web/map/map.js) |
+| Frontend request and rendering | [api.js](web/js/api.js), [render.js](web/js/render.js) |
+| Frontend forms and user actions | [forms.js](web/js/forms.js), [events.js](web/js/events.js) |
 
-If `git status` shows local edits, commit them to a separate branch or stash them after checking their contents before pulling. Do **not** use `git reset --hard` to solve an update conflict: it destroys uncommitted work. Restart the server after updating. Your database stays in `data/jpo.sqlite3` and is ignored by Git.
+Follow `onAction()` → `mutate()` → `request()` → `compute_rankings()` → `calculate_weights()` → `topsis()` → `payload()` → `render()` to trace a ranking request.
 
-If you previously downloaded the old **single HTML file** rather than cloning the repository, clone now. The old file is only a standalone prototype; it has no server-side persistence.
+## Research workflow
 
-## Research/demo flow
+1. Configure candidate sites and criteria; confirm the candidate identities and geographic sources.
+2. Enter or import measurements, including sources, units and observation periods. Review imported drafts.
+3. Enter expert pairwise judgments. Every matrix must be complete with modal crisp CR ≤ 0.10 (within numerical tolerance).
+4. Calculate hierarchical Buckley Fuzzy AHP weights and vector-normalized TOPSIS rankings.
+5. Review conventional AHP comparison, group-weight sensitivity ±10%, leave-one-out rank reversal and historical Spearman correlation.
+6. Record aggregate observations, explicitly apply them, and rerun the ranking. Export snapshots for review.
 
-1. **Ikhtisar lokasi:** four paper candidates are seeded without fabricated JPO coordinates. Four **reference landmark** markers are provided solely for orientation; the verified JPO counter remains 0/4 until actual crossing survey.
-2. **Data penelitian:** edit the 14 measurements per candidate; each requires period, source, and a review checkbox. A missing value is not zero.
-3. **Penilaian pakar:** enter one or more experts' pairwise comparisons at six levels; inconsistent judgments are rejected by the model's implemented CR threshold.
-4. **Pemeringkatan:** run server-side Fuzzy AHP and TOPSIS. Review weights, AHP comparison, and sensitivity.
-5. **Observasi:** manually enter *aggregate counts* after a baseline exists. Apply an observation explicitly, then rerun ranking and compare. No live camera integration is claimed.
-6. **Riwayat & sumber:** download JSON and CSV exports of the currently stored measurements, run summaries, and provenance. The database persists locally between reloads.
-
-For a realistic, step-by-step evaluation, use [Panduan uji coba](docs/USER_TEST.md) or click **Panduan uji** in the app header. For a live demonstration, use **Mulai simulasi** with a recorded seed (default `202611`), then run TOPSIS. The generator creates a complete **synthetic** example. Every simulated value is tagged as synthetic, including the expert comparisons; they are not results from Jatinangor. A demo replaces the previous workspace, so export genuine work beforehand.
+To demonstrate without field data, select **Mulai simulasi** and use seed `202611`. Simulation replaces the current research data; export any real work first.
 
 ## Tests
 
-```bash
-python -m pip install -r requirements-dev.txt
-python -m playwright install chromium
-python -m pytest tests -q
-python -c "import re,pathlib; print(re.search(r'<script>(.*?)</script>', pathlib.Path('web/index.html').read_text(encoding='utf-8'), re.S).group(1))" | node --check
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
-CI runs the same domain/API tests and browser checks. On a machine where Chromium is available as a system executable, the browser tests use it automatically. `CHROMIUM_PATH` overrides the executable path.
+The GitHub Actions suite also tests PostgreSQL against a disposable CI database. Browser tests cover responsive layouts and complete data-to-ranking interactions using local fixtures, not external map tile availability. Older files under `docs/` may describe historical layouts; this README is the current source map.
 
-## Repository layout
+## Storage and limitations
 
-| Path | Responsibility |
-| --- | --- |
-| `api/index.py` | Backend: katalog, Fuzzy AHP/TOPSIS, database, simulasi, endpoint |
-| `web/index.html` | Frontend: HTML, CSS, JavaScript dan peta |
-| `web/data/jatinangor.geojson` | Aset data batas wilayah |
-| `tests/` | Unit, API and browser tests |
-| `docs/` | Method decisions, demo provenance, design review, threats and limitations |
+Local SQLite defaults to `~/.jpo-decision-lab/defense.sqlite3` (retained for compatibility with the prior local edition). Set `JPO_DATABASE` to choose a different local path or `JPO_DATABASE_URL` for a dedicated PostgreSQL database. Vercel uses temporary SQLite when no PostgreSQL DSN is configured. Export before instance changes.
 
-Read [user testing steps](docs/USER_TEST.md), [interface alignment audit](docs/UI_AUDIT.md), [editorial and visual detail audit](docs/EDITORIAL_DESIGN_AUDIT.md), [geographic source and map limitations](docs/GEO_SOURCE.md), [method choices](docs/METHOD.md), [synthetic data provenance](docs/SYNTHETIC_DATA.md), [technical architecture](docs/ARCHITECTURE.md), and [design decisions](docs/DESIGN.md) before presenting results.
+- Software tests do not demonstrate empirical accuracy. Independent expert review and field data are still required.
+- The HDX/BPS 2020 generalized boundary and landmark references are not verified construction coordinates or legal boundaries.
+- Observations are manual aggregates, not live camera/IoT data.
+- The prototype has one workspace and no authentication or user isolation. Never submit sensitive research data to the public demo.
 
-## Security and deployment boundary
+See [method notes](docs/METHOD.md), [field validation protocol](docs/FIELD_VALIDATION.md), and [security limitations](SECURITY.md).
 
-This version is a **single-workspace local application**, served on `127.0.0.1` by default. It has no authentication, role system, multiuser synchronization, video ingestion, or production-grade deployment hardening. **Do not expose it publicly on a server as-is.** See [SECURITY.md](SECURITY.md).
+## Acknowledgments
 
-The default no-key vector basemap is [OpenFreeMap](https://openfreemap.org/quick_start/) Positron, rendered with MapLibre inside Leaflet. The second map style and resilience fallback use standard OpenStreetMap raster tiles. Respect their attribution and [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/). Third-party tiles and CDN scripts require internet access; the offline boundary is a source-derived geographic outline only, without fake roads. Neither provider is guaranteed available under every network. Public deployment should evaluate provider capacity and restrictions. The generalized boundary is for orientation, **not** legal surveying, and candidate pins are never fabricated.
-
-## Updated cartography and example CSV
-
-The map uses a source-attributed, 391-coordinate visual outline derived from 12 HDX/BPS 2020 village polygons, replacing an overly generalized nine-coordinate boundary. Four **reference landmark markers (A1–A4)** appear so researchers can orient themselves. Their positions are NOT verified JPO crossing locations; the database counter stays **0/4** until crossing points have been surveyed and accepted. See [`docs/GEO_SOURCE.md`](docs/GEO_SOURCE.md).
-
-A reproducible sample dataset is committed at [`examples/synthetic_demo_seed_202611.csv`](examples/synthetic_demo_seed_202611.csv). To generate exactly the same 56 rows with the current backend:
-
-```bash
-python -m scripts.generate_demo_csv --seed 202611 --output examples/synthetic_demo_seed_202611.csv
-```
-
-The application also has **Unduh CSV pengukuran**, which exports current SQLite records in the same format with origin and source fields. See [`docs/SYNTHETIC_DATA.md`](docs/SYNTHETIC_DATA.md) and [`docs/MAP_REVIEW.md`](docs/MAP_REVIEW.md) for critical review gates.
-
-## Managing the study configuration and importing CSV
-
-Use **Kelola kandidat** on the overview to add or remove alternatives. IDs are persistent; removing an alternative deletes its associated measurements and observations but retains past ranking snapshots (now stale). Use **Kelola kriteria** on Data penelitian before collecting measurements or expert judgments; export and clear the workspace before structural changes. Each of the five paper groups requires 1–9 active subcriteria because the documented Saaty RI table covers matrices up to size nine. The paper catalog can be restored. Custom definitions change the research model and require supervisor approval.
-
-Use **Impor CSV** on Data penelitian or POST /api/import/measurements.csv with a JSON body containing csv_text and confirm=IMPORT_FIELD_MEASUREMENTS. Required columns: candidate_id, criterion_code, value, origin, checked, source, period. Only origin=field is accepted; checked must be 0 or 1, but imported values always enter as unchecked drafts. Existing pairs are updated atomically; malformed, duplicate, unknown or invalid rows abort the complete import. No empirical validation is implied by import or a checked flag.
-
-## Persistent storage on a server
-
-On Vercel, set the server-only environment variable `JPO_DATABASE_URL` to a PostgreSQL connection string (use a dedicated database and TLS according to the provider). Redeploy after configuring the variable. The same schema initializes automatically; the health endpoint reports storage=postgresql and persistent=true. Existing local SQLite data does not migrate automatically; export and verify it before replacing storage. Back up the dedicated database independently.
-
-Without this variable, the Vercel entrypoint remains an explicitly labelled temporary demonstration: SQLite under /tmp is not durable across instances. The UI warns users, and /api/health reports storage=ephemeral and persistent=false. No persistent database service is provisioned by the repository itself. Do not connect valuable or confidential research data to a publicly accessible deployment until the authentication and access-control gaps in SECURITY.md are resolved. Local use requires no external database.
-
-Field data collection and independent expert review remain required; see [the proposed validation protocol](docs/FIELD_VALIDATION.md) and [blank field CSV](examples/field_measurements_template.csv). Neither is a completed field study.
-
-## Two-file source layout
-
-The application source is `api/index.py` and `web/index.html`. Older handbook slides and historical documentation refer to the pre-consolidation layout; use function names rather than old line numbers. Tests, deployment configuration, and GeoJSON data remain separate; no research data are included.
-
-### Navigating the code
-
-The source uses numbered, collapsible regions. In VS Code, open either source file and use **Fold All** (`Ctrl+K, Ctrl+0`) or search for a section name or function. Expand the section with the gutter arrow. Backend regions follow the research model, mathematics, storage, then API operations. Frontend regions separate markup, styling, API requests, screens, maps, forms, and events. Follow `onAction` → `mutate` → `compute_rankings` → `calculate_weights` → `topsis` to trace a ranking request.
-
-Spearman correlation uses Python's standard-library `statistics.correlation` on average ranks. Fuzzy AHP and TOPSIS remain implemented explicitly so their equations can be inspected. No new dependencies are required.
+Developed as a group research project in Informatics Engineering, Universitas Padjadjaran. Geographic references and methodological sources are included in the research catalog and documentation.

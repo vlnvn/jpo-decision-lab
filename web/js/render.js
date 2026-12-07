@@ -1,3 +1,16 @@
+'use strict';
+const head = function head(title, desc, actions = '') {
+    return `<div class="head"><div><h1>${safe(title)}</h1><p class="subheading">${safe(desc)}</p></div>${actions ? `<div class="head-actions">${actions}</div>` : ''}</div>`;
+}
+const button = function button(action, label, kind = 'secondary', attrs = '') { return `<button type="button" class="btn ${kind}" data-action="${safe(action)}" ${attrs}>${safe(label)}</button>`; }
+// Tampilkan provenance dataset dan keterbatasan penyimpanan; status simulasi tidak berarti hasil survei nyata.
+const banner = function banner() {
+    let text = mode() === 'synthetic' ? 'Nilai lokasi dan bobot pakar dibuat untuk menguji aplikasi, bukan hasil survei Jatinangor.' :
+        mode() === 'field' ? 'Input berasal dari pengguna; kelayakan teknis dan verifikasi oleh ahli belum dilakukan.' :
+            'Belum ada pengukuran. Buat skenario uji atau mulai mengisi data lapangan.';
+    if(state.storage==='ephemeral')text+=' Penyimpanan demo sementara; data dapat hilang saat instance diganti. Unduh ekspor sebelum menutup sesi.';
+    return `<div class="mode-banner ${mode() === 'field' ? 'field' : mode() === 'empty' ? 'empty' : ''}" role="note"><div><b>${mode() === 'synthetic' ? 'Skenario pengujian aktif' : mode() === 'field' ? 'Data penelitian aktif' : 'Data belum diisi'}</b><span>${text}</span></div></div>`;
+}
 // Render ulang halaman dari state yang sama. Bersihkan instance peta, event, dan timer sebelum mengganti DOM.
 const render = function render() {
     if (!state)

@@ -1,3 +1,4 @@
+'use strict';
 const start = async function start() {
     try {
         const result = await Promise.allSettled([request('/workspace'),request('/geography/jatinangor')]);

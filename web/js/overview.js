@@ -1,3 +1,17 @@
+'use strict';
+// Pin landmark dan koordinat crossing terverifikasi adalah dua konsep berbeda; status berasal dari field verifikasi kandidat.
+const registerRows = function registerRows() {
+    return state.candidates.map(c => {
+        const confirmed = Boolean(c.coordinate_verified && Number.isFinite(c.latitude) && Number.isFinite(c.longitude));
+        const selected = c.id === selectedCandidate;
+        const status = confirmed ? 'Titik JPO terverifikasi' : referenceFor(c.id) ? 'Referensi kawasan · belum disurvei' : 'Belum ada koordinat';
+        return `<div class="register-row${selected ? ' selected' : ''}" data-candidate-row="${safe(c.id)}"><button type="button" class="candidate-select" data-action="inspect-candidate" data-id="${safe(c.id)}" aria-label="Pilih kandidat ${safe(c.label)}"><span class="location-code" aria-hidden="true">${safe(c.id)}</span><span class="location-details"><span class="location-name">${safe(c.label)}</span><span class="location-meta"><i class="candidate-state${confirmed ? ' confirmed' : ''}"></i>${status}</span></span></button><button type="button" class="location-action" data-action="edit-candidate" data-id="${safe(c.id)}" aria-label="Sunting ${safe(c.label)}" title="Sunting data kandidat">✎</button></div>`;
+    }).join('');
+}
+const workflow = function workflow() {
+    const steps = [['measurements', '01', 'Lengkapi data', `${state.candidates.length} lokasi × ${state.criteria.length} indikator`], ['weights', '02', 'Bobot pakar', 'Perbandingan Fuzzy AHP'], ['ranking', '03', 'Prioritas kajian', 'Hasil TOPSIS'], ['observations', '04', 'Validasi lapangan', 'Agregat observasi'], ['audit', '05', 'Jejak keputusan', 'Data & perhitungan']];
+    return `<div class="workflow-heading"><h2>Alur kerja</h2></div><div class="workflow-steps">${steps.map(([id, code, title, detail]) => `<button type="button" class="workflow-step" data-screen="${id}"><span class="step-num">${Number(code)}</span><span><b>${title}</b><small>${detail}</small></span></button>`).join('')}</div>`;
+}
 const overview = function overview() {
     const actions = button('open-demo','Mulai simulasi','primary') + button('export-csv','Unduh CSV pengukuran','secondary') + button('clear','Kosongkan data','ghost');
     const count = state.readiness;

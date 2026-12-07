@@ -1,3 +1,4 @@
+'use strict';
 const confirmAction = async function confirmAction(message, action) {
     if (window.confirm(message)) return action();
 }

@@ -1,3 +1,4 @@
+'use strict';
 const districtRing = function districtRing() {
     const f = geography?.features?.find(x => x.properties?.code === '32.11.15');
     const ring = f?.geometry?.type === 'Polygon' ? f.geometry.coordinates?.[0] : null;

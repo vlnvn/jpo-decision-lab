@@ -4,7 +4,7 @@ Create a feature branch from `main`; keep commits limited to one testable proble
 
 Review before pull request:
 
-1. `python -m pytest tests -q` and `node --check web/app.js` pass.
+1. `python -m pytest tests -q` and syntax checks for every JavaScript file under `web/` pass.
 2. Research definitions are consistent with Table II; update `docs/METHOD.md` if a methodological convention changes.
 3. New observations have source/period metadata. Do not add 'realistic looking' field values without observation records.
 4. Keep synthetic inputs marked synthetic; never blend simulated and measured data.

@@ -1,3 +1,5 @@
+'use strict';
+const recentRun = function recentRun() { return state.runs[0] || null; }
 const labelOf = id => cById(id)?.label || recentRun()?.result?.candidate_snapshot?.find(c => c.id === id)?.label || id;
 // Checklist menjelaskan kesiapan data; server tetap otoritatif dan memvalidasi ulang setiap permintaan ranking.
 // Readiness dan analisis hasil: status input, pembanding AHP, sensitivitas.

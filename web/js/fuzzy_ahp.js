@@ -1,3 +1,4 @@
+'use strict';
 // Urutan kriteria harus sama dengan backend karena indeks pasangan pakar mengacu pada posisi kolom.
 const levelCriteria = function levelCriteria() {
     if (selectedLevel === 'main')

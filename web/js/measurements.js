@@ -1,3 +1,4 @@
+'use strict';
 const measurements = function measurements() {
     const cand = cById(selectedCandidate) || state.candidates[0];
     const records = dataMap();
@@ -8,4 +9,3 @@ const measurements = function measurements() {
     return head('Data setiap lokasi', `Periksa ${state.criteria.length} indikator per kandidat: nilai, satuan, waktu pengamatan, dan sumber.`) + banner() +
         `<div class="split"><aside class="side-select" aria-label="Pilih kandidat">${state.candidates.map(c => `<button type="button" data-action="select-candidate" data-id="${safe(c.id)}" class="${cand.id === c.id ? 'chosen' : ''}"><b>${safe(c.id)}</b>${safe(c.label)}</button>`).join('')}</aside><section class="panel"><div class="panel pad"><div class="panel-title"><h2>${safe(cand.label)}</h2><span>${state.criteria.filter(r => records.get(cand.id + '|' + r.code)?.checked).length} / ${state.criteria.length} nilai diperiksa</span></div><p class="note">Nilai nol berbeda dari data yang belum tersedia. Kriteria aktif mengikuti konfigurasi penelitian. ${button('export-csv','Unduh CSV','secondary small')} ${button('import-csv','Impor CSV','secondary small')} ${button('manage-criteria','Kelola kriteria','secondary small')}</p></div><div class="table-scroll measurement-table-scroll" tabindex="0" role="region" aria-label="Tabel indikator kandidat"><table class="data-table"><thead><tr><th>Kode</th><th>Indikator</th><th>Nilai</th><th>Unit</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${rows}</tbody></table></div></section></div>`;
 }
-const selectOptions = function selectOptions(items, current, allowBlank = false) { return (allowBlank ? '<option value="">Pilih…</option>' : '') + items.map(([value, label]) => `<option value="${safe(value)}" ${String(value) === String(current) ? 'selected' : ''}>${safe(label)}</option>`).join(''); }

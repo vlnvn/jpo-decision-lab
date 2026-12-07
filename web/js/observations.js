@@ -1,3 +1,4 @@
+'use strict';
 const observations = function observations() {
     const obs = state.observations;
     const options = state.candidates.map(c => [c.id, `${c.id} — ${c.label}`]);

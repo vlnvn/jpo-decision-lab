@@ -1,3 +1,4 @@
+'use strict';
 const auditActionLabels = {
     workspace_cleared:'Workspace dikosongkan', scenario_generated:'Skenario dibuat',
     coordinate_verification_revoked:'Status verifikasi koordinat ditinjau ulang', candidate_added:'Kandidat ditambahkan', candidate_removed:'Kandidat dihapus', criteria_configured:'Kriteria dikonfigurasi', measurements_imported:'Pengukuran CSV diimpor', candidate_changed:'Kandidat diperbarui', measurement_changed:'Nilai pengukuran diperbarui',
