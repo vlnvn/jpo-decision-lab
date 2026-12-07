@@ -11,8 +11,12 @@ from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
 HTML=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
-CSS = re.search(r'<style>(.*?)</style>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
-JS = re.search(r'<script>(.*?)</script>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+CSS = "\n".join((ROOT/p).read_text(encoding='utf-8') for p in ('web/styles/base.css','web/map/map.css'))
+SCRIPTS = [(ROOT/'web'/p).read_text(encoding='utf-8') for p in re.findall(r'<script src="/assets/([^"]+)"', (ROOT/'web/index.html').read_text(encoding='utf-8'))]
+JS = "\n".join(SCRIPTS)
+def load_scripts(page):
+    for source in SCRIPTS:
+        page.add_script_tag(content=source)
 
 
 def test_real_user_path_with_synthetic_data(client):
@@ -31,7 +35,7 @@ def test_real_user_path_with_synthetic_data(client):
             const v=await window.apiBridge(url, options.method||'GET', options.body||null);
             return {ok:v.ok,status:v.status,json:async()=>v.data};
         }; }''')
-        page.add_script_tag(content=JS)
+        load_scripts(page)
         page.locator('.district-illustration').wait_for()
         assert page.get_by_text('0 / 56').count()>0
         page.get_by_role('button',name='Panduan uji').click()
@@ -86,7 +90,7 @@ def test_dynamic_controls_available_without_new_navigation(client):
             return {ok:res.ok,status:res.status,json:async()=>res.data};
         }}""")
         page.on('dialog',lambda dialog:dialog.accept())
-        page.add_script_tag(content=JS)
+        load_scripts(page)
         page.get_by_role('button',name='Kelola kandidat').click()
         page.locator('#candidate-create-form input[name=label]').fill('Lokasi uji browser')
         page.get_by_role('button',name='Tambah kandidat').click()

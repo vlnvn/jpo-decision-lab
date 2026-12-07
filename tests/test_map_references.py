@@ -4,8 +4,12 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 HTML=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
-CSS = re.search(r'<style>(.*?)</style>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
-JS = re.search(r'<script>(.*?)</script>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+CSS = "\n".join((ROOT/p).read_text(encoding='utf-8') for p in ('web/styles/base.css','web/map/map.css'))
+SCRIPTS = [(ROOT/'web'/p).read_text(encoding='utf-8') for p in re.findall(r'<script src="/assets/([^"]+)"', (ROOT/'web/index.html').read_text(encoding='utf-8'))]
+JS = "\n".join(SCRIPTS)
+def load_scripts(page):
+    for source in SCRIPTS:
+        page.add_script_tag(content=source)
 
 
 def test_four_reference_pins_are_distinct_from_verified_crossings(client):
@@ -16,7 +20,7 @@ def test_four_reference_pins_are_distinct_from_verified_crossings(client):
         page=b.new_page(viewport={'width':1920,'height':1080})
         page.set_content(HTML);page.add_style_tag(content=CSS)
         page.evaluate('([data,geo]) => { window.fetch=async url=>({ok:true,status:200,json:async()=>String(url).includes("geography/jatinangor")?geo:data}); }',[state,geo])
-        page.add_script_tag(content=JS)
+        load_scripts(page)
         page.locator('.reference-fallback').first.wait_for()
         assert page.locator('.reference-fallback').count()==4
         assert page.locator('.map-pin').count()==0
@@ -50,7 +54,7 @@ def test_leaflet_receives_four_source_tethered_markers(client):
                 marker:(xy,opts)=>{window.__markers.push({xy,html:opts.icon.html});return layer();},
                 tileLayer:()=>layer(),maplibreGL:()=>({addTo(){return this;},getMaplibreMap:()=>({on(name,fn){if(name==='load')queueMicrotask(fn);}})})
             };
-        }''',[state,geo]);page.add_script_tag(content=JS)
+        }''',[state,geo]);load_scripts(page)
         page.locator('.district-illustration').wait_for()
         markers=page.evaluate('window.__markers')
         assert len(markers)==4

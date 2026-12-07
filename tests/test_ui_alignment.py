@@ -11,8 +11,12 @@ from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
 HTML=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>', '', re.sub(r'<link[^>]+rel="stylesheet"[^>]*>', '', (ROOT/'web/index.html').read_text(encoding='utf-8')), flags=re.S)
-CSS = re.search(r'<style>(.*?)</style>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
-JS = re.search(r'<script>(.*?)</script>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+CSS = "\n".join((ROOT/p).read_text(encoding='utf-8') for p in ('web/styles/base.css','web/map/map.css'))
+SCRIPTS = [(ROOT/'web'/p).read_text(encoding='utf-8') for p in re.findall(r'<script src="/assets/([^"]+)"', (ROOT/'web/index.html').read_text(encoding='utf-8'))]
+JS = "\n".join(SCRIPTS)
+def load_scripts(page):
+    for source in SCRIPTS:
+        page.add_script_tag(content=source)
 GEO=json.loads((ROOT/'web/data/jatinangor.geojson').read_text(encoding='utf-8'))
 
 
@@ -30,7 +34,7 @@ def browser_page(browser,width,height,state):
     page.set_content(HTML)
     page.add_style_tag(content=CSS)
     page.evaluate('([data,geo]) => { window.fetch=async url=>({ok:true,status:200,json:async()=>String(url).includes("geography/jatinangor")?geo:data}); }', [state,GEO])
-    page.add_script_tag(content=JS)
+    load_scripts(page)
     page.get_by_role('heading',name='Kajian lokasi JPO Jatinangor').wait_for()
     return page
 

@@ -8,8 +8,8 @@ from api.index import app
 ROOT=Path(__file__).resolve().parents[1]
 # Buang referensi eksternal, lalu sisipkan CSS dan JS repo langsung agar preview offline dapat direproduksi.
 html=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
-css = re.search(r'<style>(.*?)</style>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
-js = re.search(r'<script>(.*?)</script>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+css = "\n".join((ROOT/p).read_text(encoding='utf-8') for p in ('web/styles/base.css','web/map/map.css'))
+js = "\n".join((ROOT/'web'/p).read_text(encoding='utf-8') for p in re.findall(r'<script src="/assets/([^"]+)"', (ROOT/'web/index.html').read_text(encoding='utf-8')))
 folder=ROOT/'preview';folder.mkdir(exist_ok=True)
 with TestClient(app) as c:
     data=c.get('/api/workspace').json();geo=c.get('/api/geography/jatinangor').json()

@@ -12,9 +12,13 @@ import pytest
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 HTML=re.sub(r'<(?:script|style)[^>]*>.*?</(?:script|style)>','',re.sub(r'<link[^>]+rel="stylesheet"[^>]*>','',(ROOT/'web/index.html').read_text(encoding='utf-8')),flags=re.S)
-CSS = re.search(r'<style>(.*?)</style>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+CSS = "\n".join((ROOT/p).read_text(encoding='utf-8') for p in ('web/styles/base.css','web/map/map.css'))
 GEO=json.loads((ROOT/'web/data/jatinangor.geojson').read_text(encoding='utf-8'))
-JS = re.search(r'<script>(.*?)</script>', (ROOT/'web/index.html').read_text(encoding='utf-8'), re.S).group(1)
+SCRIPTS = [(ROOT/'web'/p).read_text(encoding='utf-8') for p in re.findall(r'<script src="/assets/([^"]+)"', (ROOT/'web/index.html').read_text(encoding='utf-8'))]
+JS = "\n".join(SCRIPTS)
+def load_scripts(page):
+    for source in SCRIPTS:
+        page.add_script_tag(content=source)
 
 @pytest.mark.parametrize('width,height',[(320,770),(390,844),(768,1024),(1280,800),(1440,900),(1920,1080),(2560,1440)])
 def test_viewport(width,height,client):
@@ -26,7 +30,7 @@ def test_viewport(width,height,client):
         page.set_content(HTML)
         page.add_style_tag(content=CSS)
         page.evaluate('([data,geo]) => {window.fetch = async (url) => ({ok:true,status:200,json:async()=>String(url).includes("geography/jatinangor")?geo:data})}',[state,GEO])
-        page.add_script_tag(content=JS)
+        load_scripts(page)
         page.wait_for_selector('h1')
         assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
         assert page.get_by_role('heading',name='Kajian lokasi JPO Jatinangor').count()==1
@@ -49,7 +53,7 @@ def test_map_focus_and_boundary_dont_invent_pins(client):
         page.set_content(HTML)
         page.add_style_tag(content=CSS)
         page.evaluate('([data,geo]) => {window.fetch = async url => ({ok:true,status:200,json:async()=>String(url).includes("geography/jatinangor")?geo:data})}',[state,GEO])
-        page.add_script_tag(content=JS)
+        load_scripts(page)
         page.locator('.district-illustration').wait_for()
         assert '107.803' in page.locator('.district-illustration').get_attribute('aria-label') or page.locator('.district-illustration').count()==1
         assert page.locator('.map-pin').count()==0
