@@ -2,7 +2,7 @@ import os
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from server.catalog import GROUPS, CRITERIA, REFERENCE_AREAS
-from server.database import DB, all_rows, connect, now, set_mode, workspace_mode, storage_mode
+from server.database import DB, all_rows, connect, now, set_mode, workspace_mode, storage_mode, setting, save_setting
 from server.map.geometry import geography
 from server.simulation import demo_reset, reset_data
 from server.schemas import CandidateCreate, CandidateUpdate, CriteriaConfig, DemoRequest, ResetRequest, fail
@@ -45,10 +45,9 @@ def create_candidate(data:CandidateCreate, db: DB):
     if workspace_mode(db)=='synthetic':fail(409,'Kosongkan skenario simulasi sebelum mengubah kandidat')
     if db.execute('SELECT 1 FROM candidates WHERE lower(label)=lower(?)',(name,)).fetchone():fail(409,'Nama kandidat sudah digunakan')
     if len(all_rows(db,'candidates'))>=100:fail(422,'Maksimal 100 alternatif dalam satu kajian')
-    row=db.execute("SELECT value FROM settings WHERE key='candidate_sequence'").fetchone()
-    n=int(row[0])+1
-    cid=f'A{n}'
-    db.execute("UPDATE settings SET value=? WHERE key='candidate_sequence'",(str(n),))
+    n = int(setting(db,'candidate_sequence'))+1
+    cid = f'A{n}'
+    save_setting(db,'candidate_sequence',str(n))
     db.execute('INSERT INTO candidates(id,label,updated_at) VALUES(?,?,?)',(cid,name,now()))
     return changed(db,'candidate_added',{'id':cid,'label':name})
 @router.delete('/api/candidates/{candidate_id}')

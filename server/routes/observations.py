@@ -1,8 +1,7 @@
 from fastapi import APIRouter
-from server.database import DB, now, workspace_mode
+from server.database import DB, now, workspace_mode, write_measurement
 from server.schemas import ObservationInput, fail
 from server.snapshot import changed
-from server.routes.measurements import MEASUREMENT_UPSERT
 router = APIRouter()
 @router.post('/api/observations')
 # Pencatatan agregat manual tidak langsung mengubah matriks keputusan. Tidak ada kamera atau pipeline CV yang berjalan di sini.
@@ -30,7 +29,6 @@ def apply_observation(observation_id:int, db: DB):
     updates=[(code,val) for code,val in updates if db.execute('SELECT 1 FROM criteria WHERE code=?',(code,)).fetchone()]
     if not updates:fail(409,'Tidak ada indikator observasi yang aktif dalam konfigurasi kriteria')
     for code,val in updates:
-        db.execute(MEASUREMENT_UPSERT,(
-           obs['candidate_id'],code,val,f"Observation #{observation_id}: {obs['source']}",obs['period'],origin,1,now()))
+        write_measurement(db,obs['candidate_id'],code,val,f"Observation #{observation_id}: {obs['source']}",obs['period'],origin,True)
     db.execute('UPDATE observations SET applied=1 WHERE id=?',(observation_id,))
     return changed(db,'observation_applied',{'id':observation_id,'codes':[x[0] for x in updates]})

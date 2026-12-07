@@ -71,20 +71,21 @@ def calculate_weights(experts,group_sizes=GROUP_SIZES):
     gaps=[]
     for expert in experts:
         for level in LEVELS:
-            st=level_status(expert['judgments'].get(level,{}),level,group_sizes)
-            if not st['complete']:gaps.append(f"{expert['name']} · {LEVEL_NAMES[level]} ({st['filled']}/{st['total']})")
+            required = pairs(level_size(level,group_sizes))
+            filled = sum(pair in expert['judgments'].get(level,{}) for pair in required)
+            if filled != len(required):gaps.append(f"{expert['name']} · {LEVEL_NAMES[level]} ({filled}/{len(required)})")
     if gaps:raise ModelError('Matriks perbandingan belum lengkap: '+'; '.join(gaps))
     group_weights, diagnostics, crisp_group_weights, fuzzy_triangles = [], [], [], []
     for level,n in zip(LEVELS,[len(group_sizes),*group_sizes]):
         matrices=[];crisp_matrices=[]
         for expert in experts:
-            values=expert['judgments'].get(level,{})
-            cm=judgment_matrix(n,values,False)
+            fm = judgment_matrix(n,expert['judgments'][level],True)
+            cm = [[cell[1] for cell in row] for row in fm]
             diag=consistency(cm)
             diagnostics.append({'expert':expert['name'],'level':level,'cr':diag['cr']})
             if diag['cr']>CR_LIMIT+1e-12:
                 raise ModelError(f"Penilaian tidak konsisten: {expert['name']} · {LEVEL_NAMES[level]}, CR={diag['cr']:.3f} (batas 0,10). Tinjau ulang perbandingan pada matriks ini.")
-            matrices.append(judgment_matrix(n,values,True))
+            matrices.append(fm)
             crisp_matrices.append(cm)
         weights,triangles=fuzzy_level_weights(matrices)
         group_weights.append(weights);fuzzy_triangles.append(triangles)

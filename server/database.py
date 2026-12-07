@@ -15,13 +15,6 @@ _PRIMARY_ORDER = {
     'measurements':'candidate_id,code', 'judgments':'expert_id,level,pair_i,pair_j',
     'experts':'id', 'observations':'id', 'runs':'id', 'audit':'id', 'settings':'key',
 }
-class Record(dict):
-    def __getitem__(self, key):
-        return tuple(self.values())[key] if isinstance(key, int) else super().__getitem__(key)
-def postgres_rows(cursor):
-    # Psycopg row factory: preserve SQLite-compatible named and positional access.
-    names = [column.name for column in cursor.description] if cursor.description else []
-    return lambda values: Record(zip(names, values))
 class PostgresConnection:
     def __init__(self, connection):
         self.connection = connection
@@ -47,8 +40,9 @@ def connect():
     dsn=os.environ.get('JPO_DATABASE_URL','').strip()
     if dsn:
         import psycopg
+        from psycopg.rows import dict_row
         # Advisory lock per transaksi menyelaraskan operasi workspace lintas instance; lock lepas saat commit/rollback.
-        with psycopg.connect(dsn,row_factory=postgres_rows,connect_timeout=10) as connection:
+        with psycopg.connect(dsn,row_factory=dict_row,connect_timeout=10) as connection:
             connection.execute("SET LOCAL lock_timeout = '10s'")
             connection.execute('SELECT pg_advisory_xact_lock(724601031521)')
             yield PostgresConnection(connection)
@@ -99,11 +93,20 @@ def initialize():
 # Audit ditulis bersama operasi pemicunya. Log aplikasi biasa, bukan immutable ledger.
 def audit(db,action,payload):
     db.execute("INSERT INTO audit(created_at,action,payload) VALUES(?,?,?)",(now(),action,json.dumps(payload,ensure_ascii=False)))
+def setting(db, key, default=None):
+    row = db.execute('SELECT value FROM settings WHERE key=?',(key,)).fetchone()
+    return row['value'] if row else default
+def save_setting(db, key, value):
+    db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,value))
 def workspace_mode(db):
-    r=db.execute("SELECT value FROM settings WHERE key='mode'").fetchone()
-    return r[0] if r else 'empty'
+    return setting(db,'mode','empty')
 def set_mode(db,val):
-    db.execute("INSERT INTO settings(key,value) VALUES('mode',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(val,))
+    save_setting(db,'mode',val)
 def all_rows(db,table,order=None):
     order = order or _PRIMARY_ORDER[table]  # Same ordering on SQLite and PostgreSQL.
     return [dict(r) for r in db.execute(f'SELECT * FROM {table} ORDER BY {order}')]
+
+# Satu jalur penulisan sel untuk data manual, impor, simulasi dan observasi.
+def write_measurement(db, candidate_id, code, value, source, period, origin, checked):
+    db.execute('INSERT INTO measurements(candidate_id,code,value,source,period,origin,checked,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(candidate_id,code) DO UPDATE SET value=excluded.value,source=excluded.source,period=excluded.period,origin=excluded.origin,checked=excluded.checked,updated_at=excluded.updated_at',
+               (candidate_id,code,value,source,period,origin,int(checked),now()))

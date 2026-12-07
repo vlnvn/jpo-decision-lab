@@ -1,6 +1,6 @@
 import random
 from server.catalog import CANDIDATES, CRITERIA
-from server.database import now, audit, set_mode
+from server.database import now, audit, set_mode, write_measurement
 from server.fuzzy_ahp.weights import pairs
 ASSUMPTIONS={
  "C1.1": (0,4,"illustrative count, no official crossing-level dataset"),
@@ -43,7 +43,7 @@ def demo_reset(db,seed:int):
             if code in ("C5.1","C5.3"):val=round(val/1e7)*1e7
             else:val=round(val,2)
             source=f"SYNTHETIC seed={seed}; {reason}"
-            db.execute("INSERT INTO measurements(candidate_id,code,value,source,period,origin,checked,updated_at) VALUES(?,?,?,?,?,?,?,?)",(cid,code,val,source,'SIMULASI: interval konstruksi data, bukan survei','synthetic',1,now()))
+            write_measurement(db,cid,code,val,source,'SIMULASI: interval konstruksi data, bukan survei','synthetic',True)
     cur=db.execute("INSERT INTO experts(name,origin) VALUES(?,?) RETURNING id",('Panel simulasi — bobot ilustratif','synthetic'))
     expert=cur.fetchone()['id']
     for level,values in zip(['main']+[f'local{g}' for g in range(5)], GROUP_BASE):

@@ -33,8 +33,9 @@ FEASIBILITY_RULES=[
     ('C4.1',lambda v:v<=0,'Tidak ada ruang/lahan efektif untuk struktur JPO (C4.1 = 0 m²)'),
     ('C4.2',lambda v:v>=5,'Hambatan fisik/geometrik pada skor maksimum (C4.2 = 5)'),
 ]
-class CandidateUpdate(BaseModel):
+class CandidateCreate(BaseModel):
     label:str=Field(min_length=3,max_length=110)
+class CandidateUpdate(CandidateCreate):
     latitude:float|None=None
     longitude:float|None=None
     coordinate_source:str|None=Field(default=None,max_length=500)
@@ -49,8 +50,6 @@ class CandidateUpdate(BaseModel):
         if self.coordinate_verified and not district_covers(self.latitude,self.longitude):raise ValueError('Titik terverifikasi harus berada di dalam batas visual Jatinangor')
         if not self.label.strip() or len(self.label.strip())<3:raise ValueError('Nama titik minimal 3 karakter')
         return self
-class CandidateCreate(BaseModel):
-    label:str=Field(min_length=3,max_length=110)
 class CriterionDefinition(BaseModel):
     code:str=Field(pattern=r'^C[1-5]\.[1-9][0-9]?$')
     group_index:int=Field(ge=0,le=4)

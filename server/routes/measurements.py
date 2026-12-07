@@ -1,6 +1,6 @@
 import csv, io
 from fastapi import APIRouter, HTTPException
-from server.database import DB, now, set_mode, workspace_mode
+from server.database import DB, set_mode, workspace_mode, write_measurement
 from server.simulation import INTEGER_CODES
 from server.schemas import CSVImport, MeasurementUpdate, fail, number
 from server.snapshot import changed
@@ -31,14 +31,11 @@ def pedestrian_pair(db,candidate_id,checked_only=True):
     rows=db.execute("SELECT * FROM measurements WHERE candidate_id=? AND code IN ('C2.1','C2.2')",(candidate_id,))
     values={r['code']:r for r in rows if not checked_only or r['checked']}
     return pedestrian_pair_error(values.get('C2.1'),values.get('C2.2'))
-# Upsert satu sel kandidat/kriteria, dipakai input manual, CSV, dan observasi.
-MEASUREMENT_UPSERT = 'INSERT INTO measurements(candidate_id,code,value,source,period,origin,checked,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(candidate_id,code) DO UPDATE SET value=excluded.value,source=excluded.source,period=excluded.period,origin=excluded.origin,checked=excluded.checked,updated_at=excluded.updated_at'
 def store_measurement(db,data):
     val=validate_measurement(data)
     if not db.execute('SELECT 1 FROM candidates WHERE id=?',(data.candidate_id,)).fetchone():fail(404,'Kandidat tidak ditemukan')
     if not db.execute('SELECT 1 FROM criteria WHERE code=?',(data.code,)).fetchone():fail(404,'Kriteria tidak ditemukan')
-    db.execute(MEASUREMENT_UPSERT,(
-        data.candidate_id,data.code,val,data.source.strip(),data.period.strip(),'field',int(data.checked),now()))
+    write_measurement(db,data.candidate_id,data.code,val,data.source.strip(),data.period.strip(),'field',data.checked)
 @router.put('/api/measurements')
 def update_measurement(data:MeasurementUpdate, db: DB):
     if workspace_mode(db)=='synthetic':fail(409,'Skenario simulasi sedang aktif. Kosongkan data sebelum mengisi data lapangan.')

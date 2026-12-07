@@ -1,6 +1,6 @@
 import hashlib, json
 from server.catalog import GROUPS, CRITERIA, PAPER_TITLE, REFERENCES
-from server.database import all_rows, workspace_mode, storage_mode
+from server.database import all_rows, workspace_mode, storage_mode, audit
 from server.fuzzy_ahp.weights import LEVELS, level_status
 from server.simulation import ASSUMPTIONS
 def group_sizes_for(db):
@@ -52,6 +52,5 @@ def payload(db,compact=False):
 
 # Semua mutasi tercatat dan dikembalikan sebagai snapshot dalam transaksi yang sama.
 def changed(db, action, detail):
-    from server.database import audit
     audit(db, action, detail)
     return payload(db)

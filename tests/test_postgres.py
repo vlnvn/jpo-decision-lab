@@ -41,4 +41,4 @@ def test_postgres_persistent_workspace_and_atomic_rollback():
         imported=client.post('/api/import/measurements.csv',json={'csv_text':valid,'confirm':'IMPORT_FIELD_MEASUREMENTS'})
         assert imported.status_code==200,imported.text
     with database.connect() as db:
-        assert db.execute('SELECT value FROM measurements WHERE candidate_id=?',('A1',)).fetchone()[0]==2
+        assert db.execute('SELECT value FROM measurements WHERE candidate_id=?',('A1',)).fetchone()['value']==2
