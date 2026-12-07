@@ -4,7 +4,8 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from server.database import initialize
-from server.routes import router, ROOT
+from server.routes import router
+from server.routes.exports import ROOT
 from server.schemas import validation_handler
 @asynccontextmanager
 async def lifespan(_app: FastAPI):

@@ -4,7 +4,7 @@ import io
 import json
 from pathlib import Path
 from shapely.geometry import shape, Point
-from server.routes import csv_measurements
+from server.routes.exports import csv_measurements
 from scripts.generate_demo_csv import make
 
 ROOT=Path(__file__).resolve().parents[1]
