@@ -1,6 +1,7 @@
 import math
 from statistics import geometric_mean
 from itertools import combinations
+import numpy as np
 # RI (Random Index) dipakai untuk menghitung CR; tabel ini membatasi ukuran matriks sampai 9.
 RI={1:0,2:0,3:.58,4:.9,5:1.12,6:1.24,7:1.32,8:1.41,9:1.45}
 GROUP_SIZES=[4,2,2,3,3]
@@ -44,7 +45,7 @@ def consistency(matrix):
     # CR menggunakan aproksimasi lambda_max dari bobot geometric mean, bukan solver eigenvalue penuh.
     n = len(matrix); weights = crisp_weights(matrix)
     if n<3:return {'cr':0.,'ci':0.,'lambda_max':float(n)}
-    lambda_max = sum(sum(a*wj for a,wj in zip(row,weights))/wi for row,wi in zip(matrix,weights))/n
+    lambda_max = float(np.mean((np.asarray(matrix) @ weights) / weights))
     # CI = (lambda_max - n)/(n - 1); CR = CI/RI. Clamp nol meredam galat floating-point.
     ci = max(0., (lambda_max-n)/(n-1))
     return {'cr':ci/RI[n],'ci':ci,'lambda_max':lambda_max}
@@ -58,14 +59,15 @@ def level_status(values, level, group_sizes=GROUP_SIZES):
         status.update(cr=cr,consistent=cr<=CR_LIMIT+1e-12)
     return status
 def fuzzy_level_weights(matrices):
-    # AIJ: agregasi komponen TFN antar pakar; Buckley: geometric mean per baris.
-    aggregated = [[tuple(map(geo, zip(*cell))) for cell in zip(*rows)] for rows in zip(*matrices)]
-    row_means = [tuple(map(geo, zip(*row))) for row in aggregated]
-    # Invers jumlah TFN membalik urutan lower/upper sebelum pembagian komponen.
-    inverse_denominator = tuple(map(sum, zip(*row_means)))[::-1]
-    fuzzy_weights = [tuple(a/b for a,b in zip(row,inverse_denominator)) for row in row_means]
-    # Centroid (l+m+u)/3 mengubah TFN menjadi angka crisp; normalisasi akhir diperlukan.
-    return normalized([sum(t)/3 for t in fuzzy_weights]), fuzzy_weights
+    """AIJ + Buckley: geometric means across experts and comparison columns."""
+    comparisons = np.asarray(matrices, dtype=float)
+    if comparisons.ndim != 4 or not np.isfinite(comparisons).all() or (comparisons <= 0).any():
+        raise ModelError('Bobot matriks tidak valid')
+    # Axis 0 aggregates experts, axis 2 computes each fuzzy row mean.
+    row_means = np.exp(np.log(comparisons).mean(axis=(0, 2)))
+    # Reciprocal TFN reverses lower and upper; centroid defuzzifies the result.
+    fuzzy = row_means / row_means.sum(axis=0)[::-1]
+    return normalized(fuzzy.mean(axis=1).tolist()), [tuple(row) for row in fuzzy.tolist()]
 def calculate_weights(experts,group_sizes=GROUP_SIZES):
     if not experts:raise ModelError('Belum ada penilai. Tambahkan minimal satu penilai di Penilaian pakar.')
     gaps=[]

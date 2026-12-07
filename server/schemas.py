@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, create_model, field_validator, model_validator
 from server.map.geometry import district_covers
 FIELD_LABELS={'value':'Nilai','source':'Sumber data','period':'Periode','label':'Nama titik','name':'Nama penilai',
     'seed':'Seed','pedestrians_hour':'Penyeberang/jam','peak_15min':'Puncak/15 menit','vehicles_hour':'Kendaraan/jam',
@@ -65,12 +65,8 @@ class CriterionDefinition(BaseModel):
             if len(value)<minimum:raise ValueError(f'{name} belum lengkap')
             setattr(self,name,value)
         return self
-class CriteriaConfig(BaseModel):
-    criteria:list[CriterionDefinition]=Field(min_length=5,max_length=45)
-    confirm:Literal['REPLACE_CRITERIA']
-class CSVImport(BaseModel):
-    csv_text:str=Field(min_length=1,max_length=2_000_000)
-    confirm:Literal['IMPORT_FIELD_MEASUREMENTS']
+CriteriaConfig = create_model('CriteriaConfig', criteria=(list[CriterionDefinition], Field(min_length=5,max_length=45)), confirm=(Literal['REPLACE_CRITERIA'], ...))
+CSVImport = create_model('CSVImport', csv_text=(str, Field(min_length=1,max_length=2_000_000)), confirm=(Literal['IMPORT_FIELD_MEASUREMENTS'], ...))
 class SourcedInput(BaseModel):
     candidate_id:str
     source:str=Field(min_length=4,max_length=1000)
@@ -79,11 +75,8 @@ class MeasurementUpdate(SourcedInput):
     code:str
     value:float=Field(ge=0)
     checked:bool=False
-class DemoRequest(BaseModel):
-    seed:int=Field(ge=1,le=999999)
-    confirm:Literal['REPLACE_WORKSPACE_WITH_SYNTHETIC']
-class ExpertRequest(BaseModel):
-    name:str=Field(min_length=3,max_length=90)
+DemoRequest = create_model('DemoRequest', seed=(int, Field(ge=1,le=999999)), confirm=(Literal['REPLACE_WORKSPACE_WITH_SYNTHETIC'], ...))
+ExpertRequest = create_model('ExpertRequest', name=(str, Field(min_length=3,max_length=90)))
 class PairInput(BaseModel):
     level:str
     i:int=Field(ge=0)
@@ -94,9 +87,7 @@ class PairInput(BaseModel):
     def valid_intensity(cls,v):
         if v is not None and (v==0 or abs(v)>9):raise ValueError('Intensitas harus ±1 sampai ±9')
         return v
-class JudgmentBatch(BaseModel):
-    expert_id:int
-    pairs:list[PairInput]=Field(max_length=200)
+JudgmentBatch = create_model('JudgmentBatch', expert_id=(int, ...), pairs=(list[PairInput], Field(max_length=200)))
 class ObservationInput(SourcedInput):
     pedestrians_hour:float=Field(ge=0,le=1e8)
     peak_15min:float=Field(ge=0,le=1e8)
@@ -113,5 +104,4 @@ class ObservationInput(SourcedInput):
         if self.calibrated and self.speed_kmh is None:raise ValueError('Tanda kalibrasi memerlukan nilai kecepatan')
         if not self.source.strip() or not self.period.strip():raise ValueError('Sumber dan periode pengamatan wajib diisi')
         return self
-class ResetRequest(BaseModel):
-    confirm:Literal['CLEAR_ALL_RESEARCH_DATA']
+ResetRequest = create_model('ResetRequest', confirm=(Literal['CLEAR_ALL_RESEARCH_DATA'], ...))

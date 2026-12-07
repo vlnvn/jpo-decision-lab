@@ -121,3 +121,25 @@ def test_reused_modal_weights_match_independent_crisp_aggregation():
     crisp = [judgment_matrix(3,values,False) for values in judgments]
     aggregate = [[geo([m[i][j] for m in crisp]) for j in range(3)] for i in range(3)]
     assert [t[1] for t in triangles] == pytest.approx(crisp_weights(aggregate))
+
+
+def test_numpy_topsis_matches_scalar_reference_on_seeded_matrices():
+    import random
+    rng=random.Random(20261207)
+    for m,n in [(2,2),(4,14),(9,45)]:
+        matrix=[[rng.uniform(0,1000) for _ in range(n)] for _ in range(m)]
+        weights=[1/n]*n
+        directions=['Benefit' if j%2 else 'Cost' for j in range(n)]
+        norms=[math.hypot(*col) for col in zip(*matrix)]
+        weighted=[[v/norms[j]*weights[j] for j,v in enumerate(row)] for row in matrix]
+        columns=list(zip(*weighted))
+        positive=[(max if d=='Benefit' else min)(c) for c,d in zip(columns,directions)]
+        negative=[(min if d=='Benefit' else max)(c) for c,d in zip(columns,directions)]
+        scores=[math.dist(row,negative)/(math.dist(row,positive)+math.dist(row,negative)) for row in weighted]
+        result=topsis(matrix,weights,directions)
+        assert result['norms']==pytest.approx(norms)
+        assert result['ideal_positive']==pytest.approx(positive)
+        assert result['ideal_negative']==pytest.approx(negative)
+        assert [r['candidate_index'] for r in result['ranked']]==sorted(range(m),key=lambda i:-scores[i])
+        for row in result['ranked']:
+            assert row['score']==pytest.approx(scores[row['candidate_index']],rel=1e-12,abs=1e-12)
