@@ -2,8 +2,8 @@ from statistics import correlation, StatisticsError
 from itertools import groupby
 from server.fuzzy_ahp.weights import GROUP_SIZES, ModelError, normalized
 from server.topsis.ranking import topsis
-def sensitivity(matrix, weights, directions, fraction=.10, group_sizes=GROUP_SIZES):
-    base={r['candidate_index'] for r in topsis(matrix,weights,directions)['ranked'] if r['rank']==1}
+def sensitivity(matrix, weights, directions, fraction=.10, group_sizes=GROUP_SIZES, baseline=None):
+    base={r['candidate_index'] for r in (baseline if baseline is not None else topsis(matrix,weights,directions))['ranked'] if r['rank']==1}
     scenarios=[];groups=[g for g,n in enumerate(group_sizes) for _ in range(n)]
     for g in range(len(group_sizes)):
         for factor in (1-fraction,1+fraction):
@@ -13,11 +13,11 @@ def sensitivity(matrix, weights, directions, fraction=.10, group_sizes=GROUP_SIZ
             scenarios.append({'group':g,'factor':factor,'leader_changed':{r['candidate_index'] for r in rank if r['rank']==1}!=base,
                               'leader_index':rank[0]['candidate_index'],'leader_indices':[r['candidate_index'] for r in rank if r['rank']==1],'order':[r['candidate_index'] for r in rank]})
     return scenarios
-def leave_one_out(matrix, weights, directions):
+def leave_one_out(matrix, weights, directions, baseline=None):
     """Rank-reversal check (paper IV.D): drop each alternative, re-run TOPSIS on the rest
     and report pairs of remaining alternatives whose relative order flips."""
     if len(matrix)<3:return []
-    full=topsis(matrix,weights,directions)['ranked']
+    full=(baseline if baseline is not None else topsis(matrix,weights,directions))['ranked']
     position={r['candidate_index']:r['rank'] for r in full}
     out=[]
     for removed in range(len(matrix)):

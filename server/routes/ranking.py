@@ -35,8 +35,8 @@ def compute_rankings(db: DB):
         directions=[cr['direction'] for cr in criteria]
         rank=topsis(matrix,weights['weights'],directions)
         comparison=topsis(matrix,weights['crisp_weights'],directions)
-        sens=sensitivity(matrix,weights['weights'],directions,group_sizes=sizes)
-        loo=leave_one_out(matrix,weights['weights'],directions)
+        sens=sensitivity(matrix,weights['weights'],directions,group_sizes=sizes,baseline=rank)
+        loo=leave_one_out(matrix,weights['weights'],directions,baseline=rank)
     except (ValueError,OverflowError,ZeroDivisionError) as exc:fail(422,str(exc))
     for rs in (rank,comparison):
         for record in rs['ranked']:record['candidate_id']=ids[record['candidate_index']]

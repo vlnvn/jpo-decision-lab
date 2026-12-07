@@ -77,20 +77,19 @@ def calculate_weights(experts,group_sizes=GROUP_SIZES):
     if gaps:raise ModelError('Matriks perbandingan belum lengkap: '+'; '.join(gaps))
     group_weights, diagnostics, crisp_group_weights, fuzzy_triangles = [], [], [], []
     for level,n in zip(LEVELS,[len(group_sizes),*group_sizes]):
-        matrices=[];crisp_matrices=[]
+        matrices=[]
         for expert in experts:
-            fm = judgment_matrix(n,expert['judgments'][level],True)
+            fm = judgment_matrix(n,expert['judgments'].get(level,{}),True)
             cm = [[cell[1] for cell in row] for row in fm]
             diag=consistency(cm)
             diagnostics.append({'expert':expert['name'],'level':level,'cr':diag['cr']})
             if diag['cr']>CR_LIMIT+1e-12:
                 raise ModelError(f"Penilaian tidak konsisten: {expert['name']} · {LEVEL_NAMES[level]}, CR={diag['cr']:.3f} (batas 0,10). Tinjau ulang perbandingan pada matriks ini.")
             matrices.append(fm)
-            crisp_matrices.append(cm)
         weights,triangles=fuzzy_level_weights(matrices)
         group_weights.append(weights);fuzzy_triangles.append(triangles)
-        crisp_avg = [list(map(geo, zip(*rows))) for rows in zip(*crisp_matrices)]
-        crisp_group_weights.append(crisp_weights(crisp_avg))
+        # TFN middle weights equal crisp AHP geometric-mean weights for identical judgments.
+        crisp_group_weights.append(normalized([t[1] for t in triangles]))
     # Bobot global subkriteria = bobot kelompok induk x bobot lokal; urutannya harus sama dengan kolom matriks TOPSIS.
     def global_weights(levels):
         return normalized([parent*local for parent,group in zip(levels[0],levels[1:]) for local in group])

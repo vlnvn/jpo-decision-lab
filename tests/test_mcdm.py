@@ -111,3 +111,13 @@ def test_shapely_boundary_includes_vertex_but_not_outside():
     assert district_covers(lat, lng)
     assert not district_covers(0, 0)
     assert not district_covers(float('nan'), lng)
+
+
+def test_reused_modal_weights_match_independent_crisp_aggregation():
+    from server.fuzzy_ahp.weights import judgment_matrix, fuzzy_level_weights, crisp_weights, geo
+    judgments = [{(0,1):3,(0,2):4,(1,2):2}, {(0,1):2,(0,2):5,(1,2):3}]
+    fuzzy = [judgment_matrix(3,values,True) for values in judgments]
+    _, triangles = fuzzy_level_weights(fuzzy)
+    crisp = [judgment_matrix(3,values,False) for values in judgments]
+    aggregate = [[geo([m[i][j] for m in crisp]) for j in range(3)] for i in range(3)]
+    assert [t[1] for t in triangles] == pytest.approx(crisp_weights(aggregate))
