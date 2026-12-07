@@ -1,7 +1,7 @@
 from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
-from api import index as database
+from server import database
 from api.index import app
 
 @pytest.fixture

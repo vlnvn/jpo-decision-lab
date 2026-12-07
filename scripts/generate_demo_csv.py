@@ -6,9 +6,9 @@ from __future__ import annotations
 import argparse
 import tempfile
 from pathlib import Path
-from api import index as database
-from api.index import demo_reset
-from api.index import csv_measurements
+from server import database
+from server.simulation import demo_reset
+from server.routes import csv_measurements
 
 
 def make(seed: int) -> str:

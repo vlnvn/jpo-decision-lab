@@ -33,10 +33,10 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Validate syntax
         run: |
-          python -m compileall -q api tests
-          python -c "import re,pathlib; print(re.search(r'<script>(.*?)</script>', pathlib.Path('web/index.html').read_text(encoding='utf-8'), re.S).group(1))" | node --check
+          python -m compileall -q api server tests
+          find web -name '*.js' -exec node --check {} \;
       - name: Run domain and API tests
-        run: python -m pytest tests/test_mcdm.py tests/test_api.py tests/test_provenance_csv.py tests/test_two_file_layout.py -q
+        run: python -m pytest tests/test_mcdm.py tests/test_api.py tests/test_provenance_csv.py tests/test_source_layout.py -q
       - name: PostgreSQL storage integration
         env:
           JPO_DATABASE_URL: postgresql://jpo_test:jpo_ci_only@localhost:5432/jpo_test
